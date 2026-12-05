@@ -3,61 +3,49 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Footstral</title>
+  <title>Footstral · banc de touche</title>
+  <meta name="description" content="Réserve des joueuses en direct et changements conseillés avant le coup de moins bien.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@400;500;600;700&family=Big+Shoulders+Display:wght@700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <main>
-    <h1>Footstral</h1>
-    <p class="sub">Prévoir avec Timestral, prescrire avec Mistral.</p>
+  <a class="skip" href="#view">Aller au contenu</a>
+  <header class="topbar">
+    <a class="brand" href="#/match">Foot<span>stral</span></a>
+    <nav class="nav" aria-label="Écrans">
+      <a href="#/match" data-nav="match">Match en direct</a>
+      <a href="#/effectif" data-nav="squad">Effectif</a>
+    </nav>
+    <div id="score" class="scoreboard" aria-live="off"></div>
+    <ul id="services" class="services" aria-label="État des services"></ul>
+  </header>
 
-    <section>
-      <h2>État des services</h2>
-      <ul id="status">
-        <li data-check="/api/health">Backend <span>…</span></li>
-        <li data-check="/api/clickhouse/ping">ClickHouse Cloud <span>…</span></li>
-      </ul>
-    </section>
+  <main id="view" tabindex="-1"></main>
 
-    <section>
-      <h2>Demander à l'agent</h2>
-      <form id="ask">
-        <textarea name="question" rows="3" placeholder="Ex. : combien de billets prévoir pour le match de samedi ?" required></textarea>
-        <button type="submit">Envoyer</button>
-      </form>
-      <pre id="answer"></pre>
-      <a id="trace" href="#" target="_blank" rel="noopener" hidden>Voir la trace dans Langfuse</a>
-    </section>
-  </main>
+  <footer class="replay" aria-label="Lecture du match">
+    <button id="play" class="btn primary" aria-pressed="false">Lecture</button>
+    <span id="clock" class="clock">00:00</span>
+    <label class="seek"><span class="sr">Position dans le match</span>
+      <input id="seek" type="range" min="0" step="1" value="0">
+    </label>
+    <div class="speeds" role="group" aria-label="Vitesse de lecture">
+      <button class="btn small" data-speed="10">×10</button>
+      <button class="btn small" data-speed="30">×30</button>
+      <button class="btn small" data-speed="60">×60</button>
+    </div>
+    <button id="restart" class="btn small link">Rejouer depuis le début</button>
+  </footer>
 
-  <script>
-    document.querySelectorAll("[data-check]").forEach(async (li) => {
-      const span = li.querySelector("span");
-      try {
-        const r = await fetch(li.dataset.check);
-        span.textContent = r.ok ? "OK" : "erreur " + r.status;
-        span.className = r.ok ? "ok" : "ko";
-      } catch {
-        span.textContent = "injoignable";
-        span.className = "ko";
-      }
-    });
+  <dialog id="why" aria-labelledby="why-title">
+    <div id="why-body"></div>
+    <form method="dialog"><button id="why-close" class="btn">Fermer</button></form>
+  </dialog>
 
-    document.getElementById("ask").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const out = document.getElementById("answer");
-      const trace = document.getElementById("trace");
-      out.textContent = "…";
-      trace.hidden = true;
-      const r = await fetch("/api/agent/run", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question: new FormData(e.target).get("question") }),
-      });
-      const data = await r.json();
-      out.textContent = r.ok ? data.answer : JSON.stringify(data, null, 2);
-      if (data.trace_url) { trace.href = data.trace_url; trace.hidden = false; }
-    });
-  </script>
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+  <p id="announce" class="sr" aria-live="assertive"></p>
+
+  <script type="module" src="js/app.js"></script>
 </body>
 </html>
