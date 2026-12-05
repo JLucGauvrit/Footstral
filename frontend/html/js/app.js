@@ -2,8 +2,10 @@ import * as M from "./mock.js";
 import { seriesChart, sparkline, bindChartHover } from "./charts.js";
 import { pitchSVG, lineupSVG } from "./pitch.js";
 import { avatar } from "./avatar.js";
-import { sendFeedback, sendLineupFeedback, checkServices, LIVE_API } from "./api.js";
+import { sendFeedback, sendLineupFeedback, checkServices, fetchDistanceForecast, LIVE_API, runLoadGuard, getPlan, decidePlan, getBacktest } from "./api.js";
+import * as LG from "./loadguard.js";
 import { loadMatch, realMatch } from "./match.js";
+import { mountSoccerMonCardio } from "./cardio.js";
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -36,7 +38,7 @@ const state = {
   starred: new Set([32]),
   announced: new Set(),
   route: { view: "match" },
-  xiView: "proposed",      // composition affichée avant match : proposée ou actuelle
+  xiView: "proposed",      // composition affichée avant match : agent, proposée ou actuelle
   xiDecision: null,        // "accept" | "keep" : choix du staff sur la proposition
   liveTab: "reserve",
   squadSort: { key: "forme", dir: 1 },
@@ -65,7 +67,7 @@ function renderTop() {
   const m = state.snap.minute;
   const sc = score(state.clock);
   setHTML($("#score"), `
-    <span class="team-wrap"><i class="kit-pip home" aria-hidden="true"></i><span class="team">${M.TEAMS.home.short}</span></span>
+    <span class="team-wrap"><img class="club-crest" src="img/fulham.svg" alt="" width="17" height="22"><span class="team">${M.TEAMS.home.short}</span></span>
     <span class="goals">${sc.home}<i>:</i>${sc.away}</span>
     <span class="team-wrap"><span class="team team-away">${M.TEAMS.away.short}</span><i class="kit-pip away" aria-hidden="true"></i></span>
     <span class="minute">${m}'</span>`);
@@ -125,57 +127,56 @@ function renderMarks() {
 }
 
 // ---------------------------------------------------------------- carte de changement
-function subRow(p, kind, value, dir = kind === "out" ? "Sort" : "Entre") {
+function subCard(p, kind, value) {
   return `
-    <a class="sub-row ${kind}" href="#/joueuse/${p.n}">
-      <span class="sub-dir">${dir}</span>
-      ${avatar(p.n, kind, 36)}
-      <span class="sub-who"><b>${esc(p.name)}</b><small>${esc(M.POS_LABEL[p.pos])}</small></span>
-      <span class="sub-val"><b>${value.text}</b><span class="bar ${kind}" style="--v:${Math.round(value.v)}"><i></i></span></span>
+    <a class="sub-card ${kind}" href="#/joueuse/${p.n}">
+      <div class="sub-card-top">
+        <span class="sub-dir">${kind === "out" ? "Sort" : "Entre"}</span>
+        <b class="sub-metric">${value.text}</b>
+      </div>
+      <div class="sub-card-who">
+        ${avatar(p.n, kind, 34)}
+        <span class="sub-who"><b>${esc(p.name)}</b><small>n°${p.n} · ${esc(p.pos)}</small></span>
+      </div>
+      <span class="bar ${kind}" style="--v:${Math.round(value.v)}"><i></i></span>
     </a>`;
 }
 
 function boardHTML(recos) {
+  const done = state.subs.filter((x) => x.minute <= state.snap.minute).length;
   if (!recos.length) {
     const outfield = state.snap.states.filter((s) => s.player.pos !== "GB");
     const tired = outfield.filter((s) => s.status === "out");
-    const done = state.subs.filter((x) => x.minute <= state.snap.minute).length;
-    const watch = [...outfield].sort((a, b) => a.reserve - b.reserve)[0];
-    let note = "Aucun changement conseillé pour l'instant.";
-    if (tired.length) {
-      const why = done >= M.MAX_SUBS ? `les ${M.MAX_SUBS} changements sont faits` : "plus de remplaçant disponible";
-      note = `${tired.length} joueur${tired.length > 1 ? "s" : ""} à bout, mais ${why}.`;
-    } else if (watch) {
-      note += ` Le plus entamé : <a href="#/joueuse/${watch.player.n}">n°${watch.player.n}</a>, réserve ${pct(watch.reserve)}.`;
-    }
+    const status = tired.length
+      ? `${tired.length} à bout · ${done >= M.MAX_SUBS ? "quota atteint" : "aucun relais"}`
+      : "Aucun changement conseillé";
     return `
-      <section class="panel board calm" aria-label="Changements conseillés">
-        <header class="panel-head"><h2>Changements</h2><span class="meta">${done}/${M.MAX_SUBS} effectués</span></header>
-        <p class="board-note">${note}</p>
+      <section class="panel board calm compact" aria-label="Changements conseillés">
+        <h2>Changements</h2>
+        <span class="meta">${status} · ${done}/${M.MAX_SUBS}</span>
       </section>`;
   }
   const r = recos.find((x) => x.out.n === state.pinned) || recos[0];
   state.pinned = r.out.n;
-  const others = recos.length - 1;
   const delta = Math.round(r.in.forme - r.reserve);
-  const bridge = delta > 0
-    ? `Écart de fraîcheur <strong>+${delta} pts</strong>`
-    : "Relais frais poste pour poste";
+  const picks = recos.length > 1
+    ? `<div class="board-picks" role="group" aria-label="Alertes en attente">${recos.map((x) =>
+      `<button type="button" class="pick-btn" data-act="pin" data-out="${x.out.n}" aria-pressed="${x.out.n === r.out.n}">#${x.out.n}</button>`).join("")}</div>`
+    : "";
   return `
     <section class="panel board alert" aria-label="Changement conseillé">
       <header class="panel-head">
         <h2>Changement conseillé <span class="board-min">${r.minute}'</span></h2>
-        ${others ? `<span class="board-count">+${others} autre${others > 1 ? "s" : ""}</span>` : ""}
+        ${picks}
       </header>
       <div class="sub-pair">
-        ${subRow(r.out, "out", { text: `Réserve ${r.reserve} %`, v: r.reserve })}
-        <div class="sub-bridge" aria-hidden="true"><span>${bridge}</span></div>
-        ${subRow(r.in, "in", { text: `Forme ${r.in.forme}`, v: r.in.forme })}
+        ${subCard(r.out, "out", { text: `${r.reserve} %`, v: r.reserve })}
+        <div class="sub-mid" aria-hidden="true"><span class="sub-arrow">→</span>${delta > 0 ? `<span class="sub-delta">+${delta}</span>` : ""}</div>
+        ${subCard(r.in, "in", { text: `${r.in.forme}/100`, v: r.in.forme })}
       </div>
-      <p class="board-eta">${M.etaPhrase(r.eta, { html: true })}</p>
-      <p class="board-reason">${esc(r.detail)}</p>
+      <p class="board-eta">${M.etaPhrase(r.eta, { html: true })}${r.trend ? ` <span class="board-sep">·</span> <span class="range">${esc(r.trend)} pts / 10 min</span>` : ""}</p>
       <div class="board-actions">
-        <button class="btn go" data-act="accept" data-out="${r.out.n}">Valider le changement</button>
+        <button class="btn go" data-act="accept" data-out="${r.out.n}">Valider</button>
         <button class="btn ghost" data-act="snooze" data-out="${r.out.n}">Ignorer ${SNOOZE_MIN} min</button>
         <button class="btn link" data-act="why" data-out="${r.out.n}">Détails</button>
       </div>
@@ -184,9 +185,9 @@ function boardHTML(recos) {
 
 function decisionsLine() {
   const d = state.decisions;
-  if (!d.length) return "Aucune décision enregistrée sur ce match.";
+  if (!d.length) return "";
   const agreed = d.filter((x) => x.decision === "accept").length;
-  return `${d.length} décision${d.length > 1 ? "s" : ""} du staff · ${agreed} changement${agreed > 1 ? "s" : ""} validé${agreed > 1 ? "s" : ""}`;
+  return `${d.length} décision${d.length > 1 ? "s" : ""} · ${agreed} validée${agreed > 1 ? "s" : ""}`;
 }
 
 // ---------------------------------------------------------------- vue match
@@ -194,22 +195,21 @@ function mountMatch() {
   $("#view").innerHTML = `
     <div class="match-grid">
       <section class="panel pitch-panel">
-        <header class="panel-head"><h2>Terrain</h2><span class="meta">${realMatch() ? "Vrai match rejoué" : "Positions simulées"} · cliquez un joueur pour sa fiche</span></header>
+        <header class="panel-head"><h2>Terrain · 4-3-3</h2><span id="match-meta" class="meta"></span></header>
         <div id="pitch" class="pitch-box"></div>
         <p class="legend">
-          <span><i class="sw ok"></i>Réserve correcte</span>
-          <span><i class="sw watch"></i>À surveiller</span>
-          <span><i class="sw out"></i>À sortir</span>
+          <span><i class="sw ok"></i>Correcte</span>
+          <span><i class="sw watch"></i>Vigilance</span>
+          <span><i class="sw out"></i>Critique</span>
           <span><i class="sw opp"></i>Adversaire</span>
-          ${realMatch() ? `<span class="source">Suivi : Metrica Sports, données d'exemple anonymisées</span>` : ""}
         </p>
       </section>
       <div class="side">
         <div id="board"></div>
         <section class="panel reserve-panel">
-          <header class="panel-head"><h2>Réserve des joueurs</h2><span class="meta">Seuil ${M.THRESHOLD} % · tri par urgence</span></header>
-          <ol id="squad" class="res-list"></ol>
-          <p id="decisions" class="panel-foot"></p>
+          <header class="panel-head"><h2>Réserve · 11 sur le terrain</h2><span class="meta">Seuil ${M.THRESHOLD} %</span></header>
+          <ol id="squad" class="res-list match-list"></ol>
+          <p id="decisions" class="panel-foot" hidden></p>
         </section>
       </div>
     </div>`;
@@ -285,24 +285,31 @@ function focusPlayer() {
 
 function updateMatch() {
   const snap = state.snap;
+  const done = state.subs.filter((x) => x.minute <= snap.minute).length;
   keepFocus(() => {
+    const meta = $("#match-meta");
+    if (meta) meta.textContent = `${done}/${M.MAX_SUBS} changements · ${realMatch() ? "Match suivi" : "Simulation"}`;
     setHTML($("#board"), boardHTML(snap.recos));
     const rank = { out: 0, watch: 1, ok: 2 };
     const rows = [...snap.states].sort((a, b) => rank[a.status] - rank[b.status] || a.reserve - b.reserve);
     setHTML($("#squad"), rows.map((s) => {
-      const st = STATUS[s.status];
       const kit = s.player.n === state.pinned && snap.recos.length ? "out" : "home";
       const eta = s.status === "ok" ? "" : M.formatEta(s.eta).main;
       return `<li>
         <a class="res-row ${s.status}" href="#/joueuse/${s.player.n}" data-focus="row-${s.player.n}">
-          ${avatar(s.player.n, kit, 34)}
+          <span class="res-num">${s.player.n}</span>
+          ${avatar(s.player.n, kit, 30)}
           <span class="who"><b>${esc(s.player.name)}</b><small>${s.player.pos}${s.entered ? ` · entrée ${s.entered}'` : ""}${state.starred.has(s.player.n) ? " · ★" : ""}</small></span>
           <span class="meter"><span class="bar ${s.status}" style="--v:${Math.round(s.reserve)}"><i></i></span>${eta ? `<small>${esc(eta)}</small>` : ""}</span>
           <span class="val">${pct(s.reserve)}</span>
-          <span class="chip ${st.cls}">${st.label}</span>
         </a></li>`;
     }).join(""));
-    setHTML($("#decisions"), decisionsLine());
+    const dec = $("#decisions");
+    if (dec) {
+      const line = decisionsLine();
+      dec.hidden = !line;
+      if (line) setHTML(dec, line);
+    }
     syncListHover("#squad", "row-", state.hoverN, false);
   });
 }
@@ -346,13 +353,15 @@ function mountPlayer(n, raw = String(n)) {
       </header>
       <div class="player-grid">
         <section class="panel live">
-          <header class="panel-head"><h2>Pendant le match</h2>
+          <header class="panel-head"><h2 id="live-title">Pendant le match</h2>
             <div class="tabs" role="tablist" aria-label="Indicateur affiché">
               <button role="tab" data-tab="reserve" aria-selected="${state.liveTab === "reserve"}">Réserve</button>
-              <button role="tab" data-tab="hr" aria-selected="${state.liveTab === "hr"}">Cardio</button>
+              <button role="tab" data-tab="hr" aria-selected="${state.liveTab === "hr"}">Cardio SoccerMon</button>
+              <button role="tab" data-tab="distance" aria-selected="${state.liveTab === "distance"}">Distance</button>
             </div></header>
           <div id="live-chart" class="chart-box"></div>
           <p id="live-caption" class="caption"></p>
+          <div id="live-cardio" hidden></div>
         </section>
         <aside class="side" id="player-side"></aside>
         <section class="panel morning">
@@ -366,7 +375,74 @@ function mountPlayer(n, raw = String(n)) {
         </section>
       </div>
     </div>`;
-  bindChartHover($("#morning-chart"), formeOpts);
+}
+
+// Prévision Timestral de distance (backend) : une requête à la fois, seule la dernière demandée compte.
+const dist = { want: null, key: null, data: null, error: null, busy: false };
+
+function requestDistance(slot, asOfS) {
+  dist.want = { slot, asOfS, key: `${slot}:${asOfS}` };
+  pumpDistance();
+}
+
+async function pumpDistance() {
+  if (dist.busy || !dist.want || dist.want.key === dist.key) return;
+  const { slot, asOfS, key } = dist.want;
+  dist.busy = true;
+  try {
+    dist.data = await fetchDistanceForecast(slot, asOfS);
+    dist.error = null;
+  } catch (err) {
+    dist.data = null;
+    dist.error = err.message || "backend injoignable";
+  }
+  dist.key = key;
+  dist.busy = false;
+  if (state.route.view === "player" && state.liveTab === "distance") updatePlayer(state.route.n);
+  pumpDistance();
+}
+
+function renderDistance(n, st, end, sub) {
+  const empty = (msg) => {
+    setHTML($("#live-chart"), `<p class="empty">${msg}</p>`);
+    $("#live-caption").textContent = "";
+  };
+  if (!st) return empty(`Sortie à la ${sub.minute}e : pas de prévision hors du terrain.`);
+  if (!realMatch()) return empty("Suivi Metrica non chargé : pas de distance réelle à prévoir.");
+
+  const slot = M.metricaSlot(st);
+  const asOfS = end * 60;
+  requestDistance(slot, asOfS);
+  const fresh = dist.key === `${slot}:${asOfS}`;
+  const d = dist.data && dist.data.slot === slot ? dist.data : null;
+  if (!d) return empty(fresh && dist.error ? `Prévision indisponible : ${esc(dist.error)}` : "Prévision Timestral en cours…");
+
+  const toMin = (s) => s / 60;
+  const series = d.series.distance_m;
+  const history = series.history.filter((h) => h.y != null).map((h) => ({ x: toMin(h.end_s), y: h.y }));
+  const lastObs = history[history.length - 1];
+  const forecast = [
+    { x: lastObs.x, q10: lastObs.y, q50: lastObs.y, q90: lastObs.y },
+    ...series.forecast.map((f) => ({ x: toMin(f.end_s), q10: f.q10, q50: f.q50, q90: f.q90 })),
+  ];
+  const now = toMin(d.as_of_s);
+  const xMin = Math.floor(toMin(series.history[0].end_s - d.step_s));
+  const xMax = Math.ceil(toMin(d.as_of_s + d.horizon_s));
+  const top = Math.max(50, ...history.map((h) => h.y), ...forecast.map((f) => f.q90));
+  const yMax = Math.ceil(top / 25) * 25;
+  const xTicks = [];
+  for (let t = now - 10; t <= xMax; t += 2) if (t >= xMin) xTicks.push(t);
+
+  setHTML($("#live-chart"), seriesChart({
+    width: 640, height: 250, xMin, xMax, yMin: 0, yMax,
+    history, forecast, nowX: now,
+    yTicks: [0, yMax / 4, yMax / 2, (3 * yMax) / 4, yMax].map(Math.round),
+    xTicks, xFmt: (x) => `${x}'`,
+    label: `Distance par tranche de 30 s de la n°${n} et prévision Timestral`,
+  }));
+  $("#live-caption").innerHTML = `Distance sur les 30 dernières secondes : <b>${Math.round(lastObs.y)} m</b>. `
+    + `Zone ombrée : prévision Timestral-${esc(d.checkpoint)} (q10–q90) sur ${d.horizon_s / 60} min, `
+    + `calculée en ${Math.round(d.latency_ms)} ms.${fresh ? "" : " Mise à jour…"}`;
 }
 
 function updatePlayer(n) {
@@ -383,39 +459,46 @@ function updatePlayer(n) {
 
     const entered = st ? st.entered : (sub && sub.out === n ? 0 : null);
     const end = st ? snap.minute : (sub && sub.out === n ? Math.min(sub.minute, snap.minute) : null);
-    if (entered === null || end === null) {
+    const showCardio = state.liveTab === "hr";
+    const cardio = $("#live-cardio");
+    $("#live-title").textContent = showCardio ? "Replay capteur" : "Pendant le match";
+    $("#live-chart").hidden = showCardio;
+    $("#live-caption").hidden = showCardio;
+    cardio.hidden = !showCardio;
+    if (showCardio) {
+      if (!cardio.querySelector("form")) mountSoccerMonCardio(cardio);
+    } else if (entered === null || end === null) {
       setHTML($("#live-chart"), `<p class="empty">Pas encore entrée en jeu.</p>`);
       $("#live-caption").textContent = "";
+    } else if (state.liveTab === "distance") {
+      renderDistance(n, st, end, sub);
     } else {
-      const isHR = state.liveTab === "hr";
-      const fn = isHR ? M.hrAt : M.reserveAt;
       const hist = [];
-      for (let m = entered; m <= end; m++) hist.push({ x: m, y: fn(p, m - entered) });
-      const fc = st ? M.forecastFrom(hist.map((h) => h.y), M.HORIZON, isHR ? { spread: 0.5, base: 1, maxSlope: 2 } : undefined)
+      for (let m = entered; m <= end; m++) hist.push({ x: m, y: M.reserveAt(p, m - entered) });
+      const fc = st ? M.forecastFrom(hist.map((h) => h.y), M.HORIZON)
         .points.map((q) => ({ x: end + q.h, q10: q.q10, q50: q.q50, q90: q.q90 })) : [];
       let crossing = null;
-      if (st && !isHR && st.eta.mid) {
+      if (st && st.eta.mid) {
         const q = fc.find((f) => f.x === end + st.eta.mid);
         if (q) crossing = { x: q.x, y: M.THRESHOLD, label: `~${st.eta.mid} min` };
       }
       const liveOpts = {
         width: 640, height: 250, xMin: 0, xMax: Math.max(M.MATCH_MINUTES, end + M.HORIZON),
-        yMin: isHR ? 130 : 0, yMax: isHR ? 200 : 100,
+        yMin: 0, yMax: 100,
         history: hist, forecast: fc, nowX: st ? end : null,
-        threshold: isHR ? null : M.THRESHOLD, thresholdLabel: `Seuil ${M.THRESHOLD} %`,
+        threshold: M.THRESHOLD, thresholdLabel: `Seuil ${M.THRESHOLD} %`,
         crossing,
-        yTicks: isHR ? [140, 160, 180, 200] : [0, 25, 50, 75, 100],
+        yTicks: [0, 25, 50, 75, 100],
         xTicks: [0, 15, 30, 45, 60, 75, 90, 105],
         xFmt: (x) => `${x}'`,
-        unit: isHR ? " bpm" : " %",
-        label: isHR ? `Fréquence cardiaque de la n°${n} et prévision` : `Réserve de la n°${n} et prévision Timestral`,
+        unit: " %",
+        label: `Réserve de la n°${n} et prévision simulée`,
       };
       const liveBox = $("#live-chart");
       setHTML(liveBox, seriesChart(liveOpts));
       bindChartHover(liveBox, liveOpts);
       if (!st) $("#live-caption").textContent = `Sortie à la ${sub.minute}e.`;
-      else if (isHR) $("#live-caption").innerHTML = `Cardio actuel <b>${Math.round(st.hr)} bpm</b>. La zone ombrée est la fourchette prévue (q10–q90).`;
-      else $("#live-caption").innerHTML = `Réserve <b>${pct(st.reserve)}</b> de son intensité habituelle. ${M.etaPhrase(st.eta, { html: true })}. Zone ombrée : fourchette prévue par Timestral (q10–q90).`;
+      else $("#live-caption").innerHTML = `Réserve <b>${pct(st.reserve)}</b> de son intensité habituelle. ${M.etaPhrase(st.eta, { html: true })}. Zone ombrée : fourchette simulée (q10–q90).`;
     }
 
     const recos = snap.recos.filter((r) => r.out.n === n);
@@ -446,8 +529,15 @@ function mountSquad() {
           <tbody id="squad-body"></tbody>
         </table></div>
       </section>
-      <aside id="squad-stats" class="squad-side" aria-label="Statistiques collectives"></aside>
+      <div class="squad-side">
+        <section class="panel" aria-labelledby="squad-cardio-title">
+          <header class="panel-head"><h2 id="squad-cardio-title">BPM prévus à 5 minutes</h2></header>
+          <div id="squad-cardio"></div>
+        </section>
+        <aside id="squad-stats" class="squad-side" aria-label="Statistiques collectives"></aside>
+      </div>
     </div>`;
+  mountSoccerMonCardio($("#squad-cardio"));
 }
 
 function squadStatsHTML() {
@@ -596,18 +686,35 @@ function mountPrematch() {
       <section class="panel pitch-panel">
         <header class="panel-head"><h2>Composition · 4-3-3</h2>
           <div class="tabs" role="tablist" aria-label="Composition affichée">
+            <button role="tab" id="xi-tab-agent" aria-controls="lineup" data-xiview="agent" hidden>Agent</button>
             <button role="tab" id="xi-tab-proposed" aria-controls="lineup" data-xiview="proposed">Proposée</button>
             <button role="tab" id="xi-tab-current" aria-controls="lineup" data-xiview="current">Actuelle</button>
           </div></header>
         <div id="lineup" class="pitch-box" role="tabpanel"></div>
-        <p class="legend">
-          <span><i class="sw ok"></i>Forme ≥ 75</span>
-          <span><i class="sw watch"></i>60 à 74</span>
-          <span><i class="sw out"></i>Sous 60</span>
-          <span><i class="sw changed"></i>Poste changé par la proposition</span>
-        </p>
+        <p class="legend" id="xi-legend"></p>
       </section>
       <div class="side">
+        <section class="panel board lg" aria-labelledby="lg-title">
+          <header class="panel-head"><h2 id="lg-title" tabindex="-1">Agent Load Guard</h2><span class="meta">Mistral · Timestral · ClickHouse</span></header>
+          <form id="lg-form" class="lg-form">
+            <label for="lg-question">Question au staff</label>
+            <div class="lg-ask">
+              <input id="lg-question" type="text" maxlength="300" value="${esc(LG.DEFAULT_QUESTION)}" autocomplete="off">
+              <button class="btn go" id="lg-run" type="submit">Lancer l'agent</button>
+            </div>
+          </form>
+          <div id="lg-status" aria-live="polite"></div>
+          <p id="lg-elapsed" class="lg-elapsed" aria-hidden="true" hidden></p>
+          <div id="lg-result"></div>
+          <div id="lg-decide" class="lg-decide" hidden>
+            <label for="lg-comment">Commentaire (facultatif)</label>
+            <input id="lg-comment" type="text" maxlength="300" autocomplete="off">
+            <div class="board-actions">
+              <button class="btn go" data-act="lg-approve">Approuver le plan</button>
+              <button class="btn ghost" data-act="lg-reject">Rejeter</button>
+            </div>
+          </div>
+        </section>
         <div id="xi-board"></div>
         <section class="panel reserve-panel">
           <header class="panel-head"><h2>Effectif · ${M.PLAYERS.length} joueurs</h2><span class="meta">Forme du matin · risque de blessure</span></header>
@@ -653,10 +760,139 @@ function mountPrematch() {
   $(".prematch [role=tablist]").addEventListener("keydown", (e) => {
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
     e.preventDefault();
-    state.xiView = state.xiView === "proposed" ? "current" : "proposed";
+    const views = xiViews(), i = views.indexOf(state.xiView);
+    state.xiView = views[(i + (e.key === "ArrowRight" ? 1 : views.length - 1)) % views.length];
     renderPrematch();
     $(`#xi-tab-${state.xiView}`).focus();
   });
+  $("#lg-form").addEventListener("submit", (e) => { e.preventDefault(); runAgent(); });
+  // « Au repos » garde son état ouvert/fermé quand le résultat est redessiné.
+  $("#lg-result").addEventListener("toggle", (e) => {
+    if (e.target.matches("details.lg-rest")) LG.lg.restOpen = e.target.open;
+  }, true);
+  if (!lgBacktestAsked) {
+    lgBacktestAsked = true;
+    getBacktest().then((r) => { if (r.ok && Array.isArray(r.data)) { LG.lg.backtest = r.data; renderLG(); } });
+  }
+}
+
+// ---------------------------------------------------------------- Load Guard
+let lgBacktestAsked = false;
+let lgTimer = 0;
+const hasPlan = () => Boolean(LG.lg.run);
+const xiViews = () => (hasPlan() ? ["agent", "proposed", "current"] : ["proposed", "current"]);
+const STATE_FR = { approved: "approuvé", rejected: "rejeté", pending: "en attente" };
+
+/** Plan approuvé (ici, sur un autre poste ou avant un rechargement) : le direct démarre avec son onze. */
+function applyApproved(announce) {
+  const xi = LG.agentXI(LG.lg.run.plan.lineup);
+  if (xi) {
+    M.setStartingXI(xi);
+    Object.assign(state, { subs: [], snoozed: new Map(), decisions: [], announced: new Set(), pinned: null, xiDecision: "accept" });
+  }
+  if (announce) {
+    toast(xi ? "Plan approuvé : le match en direct démarre avec le onze de l'agent."
+      : "Plan approuvé. Certains titulaires ne sont pas dans l'effectif affiché : la composition du direct ne change pas.");
+  }
+}
+
+/** État du plan lu sur le serveur. 404 : le plan n'existe plus (base recréée, backend redémarré). */
+function syncPlanState(res, id) {
+  const { lg } = LG;
+  if (lg.run?.plan_id !== id) return;
+  if (res.status === 404) {
+    Object.assign(lg, { run: null, state: null, status: "idle", decisionError: "" });
+    toast("Le plan précédent n'existe plus sur le serveur. Relancez l'agent.");
+  } else if (res.ok && res.data.state && res.data.state !== lg.state) {
+    lg.state = res.data.state;
+    if (lg.state === "approved") applyApproved(true);
+  } else return;
+  LG.save();
+  refresh(true);
+}
+
+function renderLG() {
+  const status = $("#lg-status");
+  if (!status) return;
+  const { lg } = LG;
+  const running = lg.status === "running";
+  const run = $("#lg-run");
+  run.disabled = running;
+  run.textContent = running ? "L'agent travaille…" : hasPlan() ? "Relancer l'agent" : "Lancer l'agent";
+  $("#lg-question").disabled = running;
+  setHTML(status, LG.statusHTML());
+  renderLGClock();
+  keepFocus(() => setHTML($("#lg-result"), LG.resultHTML()));
+  const decide = $("#lg-decide");
+  decide.hidden = !(hasPlan() && lg.state === "pending" && !running);
+  decide.querySelectorAll("button, input").forEach((b) => { b.disabled = lg.deciding; });
+}
+
+// Le temps écoulé reste hors de la zone annoncée aux lecteurs d'écran : il change chaque seconde.
+function renderLGClock() {
+  const el = $("#lg-elapsed");
+  if (!el) return;
+  el.hidden = LG.lg.status !== "running";
+  el.textContent = el.hidden ? "" : LG.elapsedText();
+}
+
+async function runAgent() {
+  const { lg } = LG;
+  if (lg.status === "running") return;
+  const question = $("#lg-question")?.value.trim() || LG.DEFAULT_QUESTION;
+  Object.assign(lg, { status: "running", startedAt: performance.now(), error: "", decisionError: "" });
+  clearInterval(lgTimer);
+  lgTimer = setInterval(renderLGClock, 1000);
+  refresh(true);
+  const res = await runLoadGuard(question);
+  clearInterval(lgTimer);
+  if (res.ok && res.data && res.data.plan_id && res.data.plan && Array.isArray(res.data.plan.lineup)) {
+    Object.assign(lg, { status: "done", run: res.data, state: res.data.state || "pending" });
+    LG.save();
+    state.xiView = "agent";
+    const comment = $("#lg-comment");
+    if (comment) comment.value = "";
+    toast("Plan de l'agent prêt : il attend votre décision.");
+  } else {
+    Object.assign(lg, { status: lg.run ? "done" : "error", error: res.error || "réponse inattendue du serveur" });
+    if (lg.run) toast(`Nouveau run impossible (${lg.error}). Le plan précédent reste affiché.`);
+  }
+  refresh(true);
+}
+
+async function decideAgent(action) {
+  const { lg } = LG;
+  if (!hasPlan() || lg.status === "running" || lg.state !== "pending" || lg.deciding) return;
+  lg.deciding = true;
+  lg.decisionError = "";
+  renderLG();
+  const id = lg.run.plan_id;
+  const res = await decidePlan(id, action, $("#lg-comment")?.value.trim() || "");
+  lg.deciding = false;
+  if (lg.run?.plan_id !== id) { refresh(true); return; }   // un autre plan est arrivé entre-temps
+  if (res.ok) {
+    lg.state = res.data.state || (action === "approve" ? "approved" : "rejected");
+    const comment = $("#lg-comment");
+    if (comment) comment.value = "";
+    if (lg.state === "approved") applyApproved(true);
+    else toast("Plan rejeté : rien n'est appliqué.");
+  } else if (res.status === 409) {
+    const cur = await getPlan(id);
+    if (lg.run?.plan_id !== id) { refresh(true); return; }
+    if (cur.ok && cur.data.state && cur.data.state !== lg.state) {
+      lg.state = cur.data.state;
+      if (lg.state === "approved") applyApproved(false);
+    }
+    lg.decisionError = `Ce plan a déjà été décidé (${STATE_FR[lg.state] || lg.state}) : une décision est définitive.`;
+  } else if (res.status === 404) {
+    syncPlanState(res, id);
+    return;
+  } else {
+    lg.decisionError = `La décision n'a pas été enregistrée (${res.error}). Réessayez.`;
+  }
+  LG.save();
+  refresh(true);
+  if (!document.activeElement || document.activeElement === document.body) $("#lg-title")?.focus();
 }
 
 function renderPrematch() {
@@ -664,15 +900,24 @@ function renderPrematch() {
   if (!box) return;
   const prop = M.proposeXI();
   const changedSlots = new Set(prop.changes.map((c) => c.slot));
+  if (!xiViews().includes(state.xiView)) state.xiView = "proposed";
+  const agentView = state.xiView === "agent";
   const shown = state.xiView === "current" ? prop.current : prop.proposed;
   document.querySelectorAll("[data-xiview]").forEach((t) => {
     const on = t.dataset.xiview === state.xiView;
+    t.hidden = !xiViews().includes(t.dataset.xiview);
     t.setAttribute("aria-selected", String(on));
     t.tabIndex = on ? 0 : -1;
   });
   box.setAttribute("aria-labelledby", `xi-tab-${state.xiView}`);
+  setHTML($("#xi-legend"), agentView
+    ? `<span><i class="sw ok"></i>Risque vert · 90 min max</span><span><i class="sw watch"></i>Orange · 70 min max</span>
+       <span><i class="sw out"></i>Rouge · repos</span><span>Anneau : minutes prévues sur 90</span>`
+    : `<span><i class="sw ok"></i>Forme ≥ 75</span><span><i class="sw watch"></i>60 à 74</span>
+       <span><i class="sw out"></i>Sous 60</span><span><i class="sw changed"></i>Poste changé par la proposition</span>`);
+  renderLG();
 
-  setHTML(box, lineupSVG(shown.map((n, i) => {
+  setHTML(box, agentView ? lineupSVG(LG.pitchPlayers(LG.lg.run.plan.lineup)) : lineupSVG(shown.map((n, i) => {
     const p = M.byN[n], slot = M.FORMATION[i];
     const off = p.pos !== slot.pos ? ` (${p.pos})` : "";
     return {
@@ -725,7 +970,8 @@ function renderPrematch() {
   keepFocus(() => setHTML($("#xi-board"), board));
 
   // Effectif complet, par ligne
-  const inProp = new Set(prop.proposed), inCur = new Set(prop.current);
+  const agentNs = agentView ? LG.agentPitch(LG.lg.run.plan.lineup).filter((s) => s.p).map((s) => s.p.n) : null;
+  const inProp = new Set(agentNs || prop.proposed), inCur = new Set(prop.current);
   const rows = ["G", "D", "M", "A"].map((line) => {
     const ps = M.PLAYERS.filter((p) => p.line === line)
       .sort((a, b) => (inProp.has(b.n) - inProp.has(a.n)) || b.forme - a.forme);
@@ -839,11 +1085,17 @@ document.addEventListener("click", (e) => {
       const r = findReco(out);
       if (r) { decideLockUntil = performance.now() + LOCK_MS; decide(r, a); }
     } else if (a === "why") { const r = findReco(out); if (r) openWhy(r); }
+    else if (a === "pin") { state.pinned = Number(out); refresh(true); }
     else if (a === "xi-accept" || a === "xi-keep" || a === "xi-reset") {
       // Le 2e clic d'un double-clic tomberait sur la carte redessinée : on l'ignore.
       if (e.detail > 1 || performance.now() < decideLockUntil) return;
       decideLockUntil = performance.now() + LOCK_MS;
       decideXI(a.slice(3));
+    }
+    else if (a === "lg-approve" || a === "lg-reject") {
+      if (e.detail > 1 || performance.now() < decideLockUntil) return;
+      decideLockUntil = performance.now() + LOCK_MS;
+      decideAgent(a.slice(3));
     }
     else if (a === "star") {
       const n = Number(act.dataset.n);
@@ -912,10 +1164,19 @@ document.querySelector(".skip").addEventListener("click", (e) => {
   $("#view").focus();
   $("#view").scrollIntoView();
 });
-$("#restart").addEventListener("click", () => {
-  Object.assign(state, { clock: 0, subs: [], snoozed: new Map(), decisions: [], announced: new Set(), pinned: null });
-  refresh(true);
+function resetMatch(pause = false) {
+  Object.assign(state, {
+    clock: 0,
+    ...(pause ? { playing: false } : {}),
+    subs: [], snoozed: new Map(), decisions: [], announced: new Set(), pinned: null,
+  });
+  renderReplayControls();
   renderClock();
+}
+
+$("#restart").addEventListener("click", () => {
+  resetMatch(false);
+  refresh(true);
 });
 
 // Garde le focus clavier sur l'élément équivalent après un rafraîchissement.
@@ -949,9 +1210,8 @@ function mount() {
   document.body.dataset.view = r.view;
   const replay = $(".replay");
   if (replay) replay.hidden = r.view === "prematch";
-  if (r.view === "prematch" && state.playing) {
-    state.playing = false;
-    renderReplayControls();
+  if (r.view === "prematch") {
+    resetMatch(true);
   }
   document.querySelectorAll("[data-nav]").forEach((a) => {
     const on = a.dataset.nav === (r.view === "player" ? "squad" : r.view);
@@ -1024,12 +1284,21 @@ async function services() {
   }
   const dot = $(".dot-ok", gear);
   if (dot) dot.className = `dot-ok ${cls}`;
-  $("#mode-note").textContent = LIVE_API
+  $("#mode-note").textContent = (LIVE_API
     ? "Les décisions du staff sont envoyées au backend."
-    : "Interface sur données simulées. Ajoutez ?api à l'adresse pour envoyer les décisions au backend.";
+    : "Interface sur données simulées. Ajoutez ?api à l'adresse pour envoyer les décisions au backend.")
+    + (realMatch() ? " Suivi positions : Metrica Sports (données anonymisées)." : "");
 }
 
 M.useRealMatch(await loadMatch());
+// Dernier plan Load Guard de la session : on reprend son état réel (un autre poste a pu décider).
+LG.restore();
+if (LG.lg.run) {
+  state.xiView = "agent";
+  if (LG.lg.state === "approved") applyApproved(false);
+  const id = LG.lg.run.plan_id;
+  getPlan(id).then((r) => syncPlanState(r, id));
+}
 $("#seek").max = M.MATCH_MINUTES * 60;
 window.addEventListener("hashchange", mount);
 mount();

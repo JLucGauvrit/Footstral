@@ -127,6 +127,8 @@ export const PLAYERS = [
 export const byN = Object.fromEntries(PLAYERS.map((p) => [p.n, p]));
 const SLOT = Object.fromEntries(STARTERS.map((s) => [s.n, s.slot]));
 const SLOT_INDEX = new Map(STARTERS.map((s, i) => [s.slot, i]));   // la remplaçante reprend le poste
+/** Indice du poste (0–10) dans le tracking Metrica, celui qu'attend /api/replay/metrica/forecast. */
+export const metricaSlot = (entry) => SLOT_INDEX.get(entry.slot);
 
 // ---------------------------------------------------------------- composition de départ
 // XI[i] = n° de la joueuse alignée au poste i du 4-3-3 (ordre de STARTERS). Le staff la valide.
@@ -429,6 +431,7 @@ export function recommendations(states, minute, subs, snoozed) {
         in: sub,
         entered: s.entered,
         reserve: r,
+        trend: trendTxt,
         eta: s.eta,
         etaText: eta,
         detail: `Réserve ${r} %, tendance ${trendTxt} pts sur 10 min. `
