@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Load Guard</title>
+  <link rel="stylesheet" href="style.css">
+  <style>
+    main { max-width: 980px; }
+    .row { display: flex; gap: .75rem; flex-wrap: wrap; align-items: center; }
+    input[type=text] { flex: 1; min-width: 220px; padding: .6rem; background: #181b21; color: var(--fg); border: 1px solid #2a2e36; border-radius: 6px; font: inherit; }
+    table { width: 100%; border-collapse: collapse; margin-top: .75rem; font-size: .92rem; }
+    th, td { text-align: left; padding: .45rem .5rem; border-bottom: 1px solid #222; vertical-align: middle; }
+    th { color: var(--muted); font-weight: 500; }
+    .badge { display: inline-block; padding: .1rem .5rem; border-radius: 999px; font-size: .78rem; }
+    .green { background: #1d3a2b; color: var(--ok); } .orange { background: #3d2e12; color: #e5a63a; } .red { background: #3d1a18; color: var(--ko); }
+    .start td:first-child { border-left: 3px solid var(--accent); } .rest { opacity: .55; }
+    .band { position: relative; height: 10px; width: 140px; background: #1d2027; border-radius: 5px; display: inline-block; vertical-align: middle; }
+    .band i { position: absolute; top: 0; height: 10px; background: #5a3320; border-radius: 5px; }
+    .band b { position: absolute; top: -2px; width: 4px; height: 14px; background: var(--accent); border-radius: 2px; }
+    .box { background: #181b21; border: 1px solid #2a2e36; border-radius: 8px; padding: 1rem 1.25rem; margin-top: .75rem; white-space: pre-wrap; line-height: 1.5; }
+    .muted { color: var(--muted); font-size: .85rem; }
+    .warn { color: #e5a63a; }
+    .actions button { margin-right: .5rem; }
+    button.reject { background: #3a1f1d; color: var(--ko); }
+    #err { color: var(--ko); }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Load Guard</h1>
+  <p class="sub">Qui joue, qui entre à la 60e, qui se repose : prévisions Timestral avec fourchette, plafonds de minutes, validation humaine.</p>
+
+  <section>
+    <h2>Question au staff</h2>
+    <div class="row">
+      <input type="text" id="question" value="Composition pour le prochain match ?">
+      <button id="run">Lancer l'agent</button>
+    </div>
+    <p class="muted">Situation simulée : Fulham, tous les matchs avant le <b>24 mai 2026</b> sont connus. Un run prend environ une minute.</p>
+    <p id="err"></p>
+  </section>
+
+  <section id="result" hidden>
+    <h2>Message pour le coach</h2>
+    <div class="box" id="message"></div>
+    <p class="muted" id="fallback"></p>
+
+    <h2>Composition proposée</h2>
+    <table>
+      <thead><tr><th>Rôle</th><th>Joueur</th><th>Poste</th><th>Risque</th><th>Minutes</th><th>Buts+passes /90 (q10 – q90)</th><th></th></tr></thead>
+      <tbody id="lineup"></tbody>
+    </table>
+
+    <h2>Le critique signale</h2>
+    <ul id="flags"></ul>
+
+    <h2>Preuves</h2>
+    <div class="box" id="proof"></div>
+
+    <h2>Décision du staff</h2>
+    <div class="row">
+      <input type="text" id="who" placeholder="Votre nom" value="coach">
+      <input type="text" id="comment" placeholder="Commentaire (facultatif)">
+    </div>
+    <div class="actions" style="margin-top:.5rem">
+      <button id="approve">Approuver</button>
+      <button id="reject" class="reject">Rejeter</button>
+    </div>
+    <p id="decision" class="muted">État : en attente. Rien n'est exécuté sans approbation (l'exécution est simulée).</p>
+  </section>
+
+  <section>
+    <h2>Backtest sur données jamais vues</h2>
+    <p class="muted">Saison 2025/26, 6 dates d'origine, 3 prochains matchs, attaquants et milieux. Plus l'erreur (MAE) est basse, mieux c'est. Ratio sous 1 = meilleur que « même valeur que le dernier match ».</p>
+    <table>
+      <thead><tr><th>Modèle</th><th>Prévision</th><th>MAE</th><th>Dernière valeur</th><th>Moy. 5 derniers</th><th>Ratio</th><th>Couverture q10-q90</th><th>Cas</th><th>Joueurs</th></tr></thead>
+      <tbody id="backtest"><tr><td colspan="9" class="muted">Chargement…</td></tr></tbody>
+    </table>
+  </section>
+</main>
+
+<script>
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const f2 = (v) => (v == null ? "n/a" : Number(v).toFixed(2));
+  let planId = null;
+
+  function band(fc) {
+    if (!fc) return "";
+    const max = 2.5, pct = (v) => Math.min(100, Math.max(0, (v / max) * 100));
+    return `<span class="band"><i style="left:${pct(fc.q10)}%;width:${Math.max(1, pct(fc.q90) - pct(fc.q10))}%"></i><b style="left:${pct(fc.point)}%"></b></span>`;
+  }
+
+  function render(r) {
+    const p = r.plan;
+    document.getElementById("message").textContent = p.message;
+    document.getElementById("fallback").textContent = p.used_fallback
+      ? "Le premier plan de l'IA enfreignait une règle (" + p.guardrail_violations.join(" ; ") + "). Plan de secours par règles utilisé."
+      : "Le plan de l'IA a passé le garde-fou (formation 4-3-3, plafonds de minutes, joueurs rouges au repos).";
+    document.getElementById("lineup").innerHTML = p.lineup.map((l) => {
+      const fc = l.forecast;
+      const num = fc ? `${f2(fc.point)} (${f2(fc.q10)} – ${f2(fc.q90)})` : '<span class="muted">règles seules</span>';
+      const why = l.risk_reasons.length ? `<span class="muted">${esc(l.risk_reasons.join(" ; "))}</span>` : "";
+      return `<tr class="${esc(l.role)}"><td>${{ start: "Titulaire", sub: "Entre (max 30)", rest: "Repos" }[l.role]}</td><td>${esc(l.name)}<br>${why}</td><td>${esc(l.position)}</td>` +
+        `<td><span class="badge ${esc(l.risk)}">${esc(l.risk)}</span></td><td>${l.minutes} / ${l.minute_cap}</td><td>${num}</td><td>${band(fc)}</td></tr>`;
+    }).join("");
+    const flags = (p.critic && p.critic.flags) || [];
+    const summary = p.critic && p.critic.summary ? `<li class="muted">${esc(p.critic.summary)}</li>` : "";
+    document.getElementById("flags").innerHTML = summary + (flags.length ? flags.map((x) => `<li class="warn">${esc(x)}</li>`).join("") : '<li class="muted">Rien à signaler.</li>');
+    const s = r.scores;
+    const trace = r.trace_url ? `<a href="${esc(r.trace_url)}" target="_blank" rel="noopener">Ouvrir la trace Langfuse</a>` : "trace indisponible";
+    document.getElementById("proof").innerHTML =
+      `Prévisions : Timestral (${esc(p.timestral_model)}), stockées dans ClickHouse.<br>` +
+      `Plafonds respectés : <b>${s.caps_respected}</b> · Chiffres fondés (juge LLM) : <b>${f2(s.grounded_numbers)}</b> · ` +
+      `Backtest, ratio vs dernière valeur : <b>${f2(s.mae_ratio_vs_last_value)}</b><br>` +
+      `Coût du run : <b>${r.cost_usd} $</b> (${r.llm_calls.length} appels LLM) · Durée : ${r.seconds} s<br>${trace}` +
+      (r.storage_errors && r.storage_errors.length ? `<br><span class="warn">Stockage : ${esc(r.storage_errors.join(" | "))}</span>` : "");
+    planId = r.plan_id;
+    document.getElementById("decision").textContent = "État : en attente. Rien n'est exécuté sans approbation (l'exécution est simulée).";
+    document.getElementById("result").hidden = false;
+  }
+
+  document.getElementById("run").addEventListener("click", async (e) => {
+    const btn = e.target, err = document.getElementById("err");
+    btn.disabled = true; btn.textContent = "L'agent travaille…"; err.textContent = "";
+    try {
+      const resp = await fetch("/api/loadguard/run", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question: document.getElementById("question").value }) });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.detail || resp.status);
+      render(data);
+    } catch (x) { err.textContent = "Échec : " + x.message; }
+    btn.disabled = false; btn.textContent = "Lancer l'agent";
+  });
+
+  async function decide(action) {
+    if (!planId) return;
+    const resp = await fetch(`/api/plans/${planId}/${action}`, { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ decided_by: document.getElementById("who").value || "staff", comment: document.getElementById("comment").value }) });
+    const data = await resp.json();
+    document.getElementById("decision").textContent = resp.ok
+      ? (data.state === "approved" ? "Approuvé. Exécution simulée enregistrée dans action_log." : "Rejeté. Rien n'est exécuté. Décision enregistrée dans action_log.")
+      : "Refusé : " + (data.detail || resp.status);
+  }
+  document.getElementById("approve").addEventListener("click", () => decide("approve"));
+  document.getElementById("reject").addEventListener("click", () => decide("reject"));
+
+  (async () => {
+    const body = document.getElementById("backtest");
+    try {
+      const rows = await (await fetch("/api/backtest")).json();
+      body.innerHTML = rows.length ? rows.map((b) =>
+        `<tr><td>${esc(b.model)}</td><td>${esc(b.point_forecast)}</td><td>${f2(b.mae)}</td><td>${f2(b.mae_last_value)}</td><td>${f2(b.mae_mean_last_5)}</td>` +
+        `<td><b>${f2(b.ratio_vs_last)}</b></td><td>${f2(b.coverage_q10_q90)}</td><td>${b.n_cases}</td><td>${b.n_players}</td></tr>`).join("")
+        : '<tr><td colspan="9" class="muted">Pas encore de backtest.</td></tr>';
+    } catch { body.innerHTML = '<tr><td colspan="9" class="muted">Backtest indisponible.</td></tr>'; }
+  })();
+</script>
+</body>
+</html>

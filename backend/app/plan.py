@@ -17,7 +17,9 @@ class Player:
     position: str  # GK, DEF, MID or ATT
     risk: Assessment
     season_minutes: int
-    forecast_median: Optional[float] = None  # contribution rate; only MID and ATT get one
+    forecast_median: Optional[float] = None  # point forecast used for ranking; only MID and ATT get one
+    forecast_q10: Optional[float] = None
+    forecast_q90: Optional[float] = None
 
 
 @dataclass(frozen=True)

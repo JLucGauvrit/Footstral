@@ -60,7 +60,8 @@ CREATE TABLE IF NOT EXISTS forecasts (
     step        UInt8,                       -- 1 = next match
     q10         Float32,
     median      Float32,
-    q90         Float32
+    q90         Float32,
+    mean        Float32 DEFAULT 0            -- mean of the 21 quantiles
 ) ENGINE = MergeTree ORDER BY (model, origin_date, player_id, step);
 
 CREATE TABLE IF NOT EXISTS plans (
@@ -86,3 +87,19 @@ CREATE TABLE IF NOT EXISTS agent_outputs (
     trace_id   String,
     created_at DateTime64(3) DEFAULT now64(3)
 ) ENGINE = MergeTree ORDER BY (run_id, created_at);
+
+-- One row per (run, model, point forecast): the held-out backtest numbers shown in the UI.
+CREATE TABLE IF NOT EXISTS backtest_results (
+    run_id           String,
+    made_at          DateTime DEFAULT now(),
+    model            LowCardinality(String),
+    point_forecast   LowCardinality(String),  -- median or mean_of_quantiles
+    mae              Float64,
+    mae_last_value   Float64,
+    mae_mean_last_5  Float64,
+    ratio_vs_last    Nullable(Float64),
+    coverage_q10_q90 Float64,
+    n_cases          UInt32,
+    n_players        UInt32,
+    n_origins        UInt8
+) ENGINE = MergeTree ORDER BY (run_id, model, point_forecast);
