@@ -10,7 +10,7 @@ export const HORIZON = 20;          // minutes prévues par « Timestral »
 export const MAX_SUBS = 5;          // changements autorisés par match
 export const TEAMS = {
   home: { name: "Fulham FC", short: "FUL" },
-  away: { name: "Adversaire", short: "ADV" },
+  away: { name: "Tottenham Hotspur", short: "TOT" },
 };
 export const GOALS = [
   { minute: 23, side: "home" },
@@ -50,18 +50,20 @@ const STARTERS = [
   { n: 16, pos: "MDC", name: "Sander Berge", slot: [36, 34] },
   { n: 17, pos: "MC", name: "Alex Iwobi", slot: [47, 47] },
   { n: 32, pos: "MC", name: "Emile Smith Rowe", slot: [47, 21] },
-  { n: 14, pos: "AD", name: "Oscar Bobb", slot: [66, 56] },
+  { n: 8, pos: "AD", name: "Harry Wilson", slot: [66, 56] },
   { n: 9, pos: "BU", name: "Rodrigo Muniz", slot: [72, 34] },
-  { n: 11, pos: "AG", name: "Kevin", slot: [66, 12] },
+  { n: 19, pos: "AG", name: "Samuel Chukwueze", slot: [66, 12] },
 ];
 const BENCH = [
   { n: 23, pos: "GB", name: "Benjamin Lecomte" },
   { n: 4, pos: "DC", name: "Jorge Cuenca" },
+  { n: 31, pos: "DC", name: "Issa Diop" },
   { n: 21, pos: "DD", name: "Timothy Castagne" },
+  { n: 30, pos: "DG", name: "Ryan Sessegnon" },
   { n: 10, pos: "MC", name: "Tom Cairney" },
+  { n: 20, pos: "MC", name: "Saša Lukić" },
   { n: 6, pos: "MDC", name: "Harrison Reed" },
-  { n: 30, pos: "AD", name: "Ryan Sessegnon" },
-  { n: 18, pos: "BU", name: "Jonah Kusi-Asare" },
+  { n: 7, pos: "BU", name: "Raúl Jiménez" },
 ];
 const OPP_SLOTS = [[6, 34], [24, 56], [20, 41], [20, 27], [24, 12], [44, 58], [42, 40], [42, 28], [44, 10], [63, 40], [63, 28]]
   .map(([x, y]) => [105 - x, y]);
@@ -72,16 +74,17 @@ export const POS_LABEL = {
 };
 // Niveau habituel (0–100) : la hiérarchie du staff, indépendante de la forme du jour.
 const NIVEAU = {
-  1: 86, 2: 80, 5: 83, 3: 82, 33: 84, 16: 82, 17: 83, 32: 85, 14: 81, 9: 84, 11: 79,
-  23: 72, 4: 76, 21: 78, 10: 76, 6: 75, 30: 76, 18: 74,
+  1: 86, 2: 80, 5: 83, 3: 82, 33: 84, 16: 82, 17: 83, 32: 85, 8: 83, 9: 84, 19: 80,
+  23: 72, 4: 76, 31: 76, 21: 78, 30: 76, 10: 77, 20: 79, 6: 75, 7: 78,
 };
 // Quelques profils forcés pour que la démo raconte quelque chose.
 const OVERRIDES = {
   32: { fatigue: 4, soreness: 3, sleepH: 6, sleepQ: 3, acwr: 1.46, stress: 4 },
-  14: { acwr: 1.42, soreness: 3 },
+  8: { acwr: 1.42, soreness: 3 },
   5: { soreness: 2, fatigue: 2, sleepH: 7.5 },
   10: { fatigue: 1, soreness: 1, sleepH: 8.5, sleepQ: 4, acwr: 0.95 },
   30: { fatigue: 1, soreness: 1, sleepH: 8.5, sleepQ: 4, acwr: 0.96 },
+  7: { fatigue: 1, soreness: 1, sleepH: 8.5, sleepQ: 4, acwr: 0.94 },
 };
 
 function formeScore(w) {
@@ -137,12 +140,12 @@ let XI = [...DEFAULT_XI];
 export const FORMATION = STARTERS.map((s) => ({ pos: s.pos, slot: s.slot }));
 export const startingXI = () => [...XI];
 
-/** Remplace la composition de départ (11 n° distincts, une gardienne au poste 0). */
+/** Remplace la composition de départ (11 n° distincts, un gardien au poste 0). */
 export function setStartingXI(ns) {
   if (ns.length !== STARTERS.length || new Set(ns).size !== ns.length || !ns.every((n) => byN[n])) {
     throw new Error("Composition invalide");
   }
-  if (byN[ns[0]].pos !== "GB") throw new Error("Il faut une gardienne au poste de gardienne");
+  if (byN[ns[0]].pos !== "GB") throw new Error("Il faut un gardien au poste de gardien");
   XI = [...ns];
   const on = new Set(XI);
   PLAYERS.forEach((p) => { p.starter = on.has(p.n); });
