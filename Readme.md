@@ -103,7 +103,16 @@ Il n'y a **pas de xG** dans ces données : la mesure est buts + passes par 90 mi
 Saison 2025/26, 6 dates d'origine (1er oct., 15 nov., 1er janv., 15 fév., 1er avril, 1er mai). À chaque date, Timestral ne voit que le passé et prévoit les 3 matchs suivants de chaque attaquant et milieu actif.
 Comparaison avec « même valeur que le dernier match » et « moyenne des 5 derniers ».
 
-RESULTS_TABLE
+4 636 cas, 935 joueurs, 6 origines. MAE = erreur absolue moyenne (plus bas = mieux). Le « ratio » compare à « dernier match » (sous 1 = meilleur). Le Spearman mesure si l'ordre prévu des joueurs colle à l'ordre réel (plus haut = mieux).
+
+| Prévision | MAE | Dernier match | Moy. 5 derniers | Ratio | Couverture q10-q90 | Spearman |
+|---|---|---|---|---|---|---|
+| Timestral-123M, médiane | 0,374 | 0,556 | 0,530 | **0,67** | 0,89 | 0,157 |
+| Timestral-123M, valeur attendue | 0,592 | 0,556 | 0,530 | 1,06 | 0,89 | **0,216** |
+| Timestral-209M, médiane | 0,372 | 0,556 | 0,530 | **0,67** | 0,87 | 0,122 |
+| Timestral-209M, valeur attendue | 0,603 | 0,556 | 0,530 | 1,09 | 0,87 | **0,218** |
+| base « dernier match » | 0,556 | | | | | 0,102 |
+| base « moyenne des 5 derniers » | 0,530 | | | | | 0,144 |
 
 Lecture honnête :
 - La **médiane** de Timestral se trompe nettement moins qu'un « dernier match » sur un match typique, mais surtout parce que la bonne réponse est souvent 0.
