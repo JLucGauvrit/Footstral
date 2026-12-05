@@ -5,6 +5,7 @@ from functools import lru_cache
 
 import clickhouse_connect
 from clickhouse_connect.driver.client import Client
+from clickhouse_connect.driver.exceptions import OperationalError
 
 
 @lru_cache(maxsize=1)
@@ -28,5 +29,10 @@ def get_client() -> Client:
 
 def query(sql: str, parameters: dict | None = None) -> list[dict]:
     """Exécute une requête SELECT et renvoie les lignes sous forme de dicts."""
-    result = get_client().query(sql, parameters=parameters or {})
+    try:
+        result = get_client().query(sql, parameters=parameters or {})
+    except OperationalError:
+        # ClickHouse Cloud répond parfois en plus de 10 s au premier appel (réveil du service) :
+        # une seconde tentative suffit, et une lecture peut être rejouée sans effet de bord.
+        result = get_client().query(sql, parameters=parameters or {})
     return [dict(zip(result.column_names, row)) for row in result.result_rows]
