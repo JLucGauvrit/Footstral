@@ -21,6 +21,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Debug secrets
+        env:
+          K: ${{ secrets.MISTRAL_API_KEY }}
+        run: '[ -n "$K" ] && echo "MISTRAL_API_KEY présent" || echo "MISTRAL_API_KEY VIDE"'
+
       - name: Écrire le .env
         run: |
           umask 077
