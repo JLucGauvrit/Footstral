@@ -33,7 +33,7 @@ const ARC_R = 2.55;
 const ARC_CIRC = 2 * Math.PI * ARC_R;
 
 export function pitchSVG(states, t, focusN) {
-  let s = `<svg viewBox="-4 -4 113 76" class="pitch" role="img" aria-label="Positions des joueuses sur le terrain">${MARKINGS}`;
+  let s = `<svg viewBox="-4 -4 113 76" class="pitch" role="img" aria-label="Positions des joueurs sur le terrain">${MARKINGS}`;
   for (const [x, y] of awayPositions(t)) {
     s += `<circle class="opp" cx="${f2(x)}" cy="${f2(y)}" r="1.45"/>`;
   }
@@ -73,6 +73,31 @@ export function pitchSVG(states, t, focusN) {
     s += `<rect class="callout-accent ${focus.st.status}" x="${f2(bx)}" y="${f2(by)}" width="1.1" height="${h}" rx="0.4"/>`;
     s += `<path d="M${f2(x - 1.1)} ${f2(edge)} L${f2(x)} ${f2(point)} L${f2(x + 1.1)} ${f2(edge)} Z"/>`;
     s += `<text x="${f2(bx + w / 2 + 0.4)}" y="${f2(by + 3.55)}">${label}</text></g>`;
+  }
+  return s + "</svg>";
+}
+
+/**
+ * Composition sur le terrain (avant match) : chaque poste du 4-3-3 avec sa joueuse,
+ * la jauge de forme du matin et, en surbrillance, les postes que la proposition change.
+ * `players` : [{ n, x, y, forme, level, label, changed }].
+ */
+export function lineupSVG(players) {
+  let s = `<svg viewBox="-4 -4 113 76" class="pitch lineup" role="group" aria-label="Composition de départ sur le terrain">${MARKINGS}`;
+  for (const pl of players) {
+    const { x, y } = pl;
+    const dash = (Math.max(0, Math.min(100, pl.forme)) / 100 * ARC_CIRC).toFixed(2);
+    s += `<g class="pl ${pl.level}${pl.changed ? " focus changed" : ""}" data-n="${pl.n}" tabindex="0" role="link" aria-label="${pl.aria}">`;
+    if (pl.changed) {
+      s += `<circle class="ring3" cx="${f2(x)}" cy="${f2(y)}" r="3.6"/>`;
+      s += `<circle class="ring2" cx="${f2(x)}" cy="${f2(y)}" r="3.15"/>`;
+    }
+    s += `<circle class="focus-ring" cx="${f2(x)}" cy="${f2(y)}" r="4.2"/>`;
+    s += `<circle class="track" cx="${f2(x)}" cy="${f2(y)}" r="${ARC_R}"/>`;
+    s += `<circle class="arc" cx="${f2(x)}" cy="${f2(y)}" r="${ARC_R}" stroke-dasharray="${dash} ${ARC_CIRC.toFixed(2)}" transform="rotate(-90 ${f2(x)} ${f2(y)})"/>`;
+    s += `<circle class="dot" cx="${f2(x)}" cy="${f2(y)}" r="2"/>`;
+    s += `<text class="num" x="${f2(x)}" y="${f2(y + 0.68)}">${pl.n}</text>`;
+    s += `<text class="pl-label" x="${f2(x)}" y="${f2(y + 5.4)}">${pl.label}</text></g>`;
   }
   return s + "</svg>";
 }

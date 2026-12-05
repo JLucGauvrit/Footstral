@@ -1,8 +1,8 @@
 import * as M from "./mock.js";
 import { seriesChart, sparkline, bindChartHover } from "./charts.js";
-import { pitchSVG } from "./pitch.js";
+import { pitchSVG, lineupSVG } from "./pitch.js";
 import { avatar } from "./avatar.js";
-import { sendFeedback, checkServices, LIVE_API } from "./api.js";
+import { sendFeedback, sendLineupFeedback, checkServices, LIVE_API } from "./api.js";
 import { loadMatch, realMatch } from "./match.js";
 
 const $ = (sel, el = document) => el.querySelector(sel);
@@ -30,12 +30,14 @@ const state = {
   speed: 10,
   subs: [],                // { out, in, minute }
   snoozed: new Map(),      // n° -> { from, until } : fenêtre où l'alerte est ignorée
-  pinned: null,            // n° de la joueuse affichée sur la carte de changement
-  hoverN: null,            // joueuse survolée sur le terrain
+  pinned: null,            // n° du joueur affiché sur la carte de changement
+  hoverN: null,            // joueur survolé sur le terrain
   decisions: [],           // { minute, out, in, decision }
-  starred: new Set([12]),
+  starred: new Set([32]),
   announced: new Set(),
   route: { view: "match" },
+  xiView: "proposed",      // composition affichée avant match : proposée ou actuelle
+  xiDecision: null,        // "accept" | "keep" : choix du staff sur la proposition
   liveTab: "reserve",
   squadSort: { key: "forme", dir: 1 },
   minute: -1,
@@ -100,7 +102,7 @@ function renderReplayControls() {
 // Événements posés sur la timeline : buts, premières alertes, changements, alertes ignorées.
 let marksKey = "";
 function renderMarks() {
-  const key = JSON.stringify([state.subs, state.decisions.length]);
+  const key = JSON.stringify([state.subs, state.decisions.length, M.startingXI()]);
   if (key === marksKey) return;
   marksKey = key;
   const ev = [];
@@ -123,10 +125,10 @@ function renderMarks() {
 }
 
 // ---------------------------------------------------------------- carte de changement
-function subRow(p, kind, value) {
+function subRow(p, kind, value, dir = kind === "out" ? "Sort" : "Entre") {
   return `
     <a class="sub-row ${kind}" href="#/joueuse/${p.n}">
-      <span class="sub-dir">${kind === "out" ? "Sort" : "Entre"}</span>
+      <span class="sub-dir">${dir}</span>
       ${avatar(p.n, kind, 36)}
       <span class="sub-who"><b>${esc(p.name)}</b><small>${esc(M.POS_LABEL[p.pos])}</small></span>
       <span class="sub-val"><b>${value.text}</b><span class="bar ${kind}" style="--v:${Math.round(value.v)}"><i></i></span></span>
@@ -141,10 +143,10 @@ function boardHTML(recos) {
     const watch = [...outfield].sort((a, b) => a.reserve - b.reserve)[0];
     let note = "Aucun changement conseillé pour l'instant.";
     if (tired.length) {
-      const why = done >= M.MAX_SUBS ? `les ${M.MAX_SUBS} changements sont faits` : "plus de remplaçante disponible";
-      note = `${tired.length} joueuse${tired.length > 1 ? "s" : ""} à bout, mais ${why}.`;
+      const why = done >= M.MAX_SUBS ? `les ${M.MAX_SUBS} changements sont faits` : "plus de remplaçant disponible";
+      note = `${tired.length} joueur${tired.length > 1 ? "s" : ""} à bout, mais ${why}.`;
     } else if (watch) {
-      note += ` La plus entamée : <a href="#/joueuse/${watch.player.n}">n°${watch.player.n}</a>, réserve ${pct(watch.reserve)}.`;
+      note += ` Le plus entamé : <a href="#/joueuse/${watch.player.n}">n°${watch.player.n}</a>, réserve ${pct(watch.reserve)}.`;
     }
     return `
       <section class="panel board calm" aria-label="Changements conseillés">
@@ -192,7 +194,7 @@ function mountMatch() {
   $("#view").innerHTML = `
     <div class="match-grid">
       <section class="panel pitch-panel">
-        <header class="panel-head"><h2>Terrain</h2><span class="meta">${realMatch() ? "Vrai match rejoué" : "Positions simulées"} · cliquez une joueuse pour sa fiche</span></header>
+        <header class="panel-head"><h2>Terrain</h2><span class="meta">${realMatch() ? "Vrai match rejoué" : "Positions simulées"} · cliquez un joueur pour sa fiche</span></header>
         <div id="pitch" class="pitch-box"></div>
         <p class="legend">
           <span><i class="sw ok"></i>Réserve correcte</span>
@@ -205,7 +207,7 @@ function mountMatch() {
       <div class="side">
         <div id="board"></div>
         <section class="panel reserve-panel">
-          <header class="panel-head"><h2>Réserve des joueuses</h2><span class="meta">Seuil ${M.THRESHOLD} % · tri par urgence</span></header>
+          <header class="panel-head"><h2>Réserve des joueurs</h2><span class="meta">Seuil ${M.THRESHOLD} % · tri par urgence</span></header>
           <ol id="squad" class="res-list"></ol>
           <p id="decisions" class="panel-foot"></p>
         </section>
@@ -227,9 +229,33 @@ function mountMatch() {
   pitch.addEventListener("pointermove", (e) => {
     const n = nearest(e);
     pitch.classList.toggle("hovering", n !== null);
-    if (n !== state.hoverN) { state.hoverN = n; drawPitch(true); }
+    if (n !== state.hoverN) {
+      state.hoverN = n;
+      drawPitch(true);
+      syncListHover("#squad", "row-", n, true);
+    }
   });
-  pitch.addEventListener("pointerleave", () => { state.hoverN = null; pitch.classList.remove("hovering"); drawPitch(true); });
+  pitch.addEventListener("pointerleave", () => {
+    state.hoverN = null;
+    pitch.classList.remove("hovering");
+    drawPitch(true);
+    syncListHover("#squad", "row-", null);
+  });
+  const squad = $("#squad");
+  squad.addEventListener("pointerover", (e) => {
+    const row = e.target.closest(".res-row[data-focus^='row-']");
+    const n = row ? Number(row.dataset.focus.slice(4)) : null;
+    if (n !== state.hoverN) {
+      state.hoverN = n;
+      drawPitch(true);
+      syncListHover("#squad", "row-", n, false);
+    }
+  });
+  squad.addEventListener("pointerleave", () => {
+    state.hoverN = null;
+    drawPitch(true);
+    syncListHover("#squad", "row-", null);
+  });
   // pointerdown : le terrain est redessiné en continu, un « click » perdrait sa cible.
   pitch.addEventListener("pointerdown", (e) => {
     if (e.button !== 0) return;
@@ -238,7 +264,21 @@ function mountMatch() {
   });
 }
 
-// Halo et étiquette uniquement sur la joueuse que la souris survole.
+// Halo et étiquette uniquement sur le joueur que la souris survole.
+function syncListHover(listSel, prefix, n, scroll = false) {
+  const list = $(listSel);
+  if (!list) return;
+  list.querySelectorAll(".res-row.is-hovered").forEach((el) => el.classList.remove("is-hovered"));
+  if (n == null) return;
+  const target = list.querySelector(`.res-row[data-focus="${prefix}${n}"]`);
+  if (!target) return;
+  target.classList.add("is-hovered");
+  if (scroll) {
+    const lr = list.getBoundingClientRect(), tr = target.getBoundingClientRect();
+    if (tr.top < lr.top || tr.bottom > lr.bottom) target.scrollIntoView({ block: "nearest" });
+  }
+}
+
 function focusPlayer() {
   return state.hoverN && state.snap.byN[state.hoverN] ? state.hoverN : null;
 }
@@ -263,6 +303,7 @@ function updateMatch() {
         </a></li>`;
     }).join(""));
     setHTML($("#decisions"), decisionsLine());
+    syncListHover("#squad", "row-", state.hoverN, false);
   });
 }
 
@@ -280,7 +321,7 @@ function drawPitch(force = false) {
 // ---------------------------------------------------------------- vue fiche joueuse
 function mountPlayer(n, raw = String(n)) {
   const p = M.byN[n];
-  if (!p) { $("#view").innerHTML = `<section class="panel"><p class="empty">Aucune joueuse n°${esc(raw)}. <a href="#/effectif">Voir l'effectif</a>.</p></section>`; return; }
+  if (!p) { $("#view").innerHTML = `<section class="panel"><p class="empty">Aucun joueur n°${esc(raw)}. <a href="#/effectif">Voir l'effectif</a>.</p></section>`; return; }
   const fs = M.formeSeries(p);
   const formeOpts = {
     width: 520, height: 190, xMin: -13, xMax: 7, yMin: 20, yMax: 100,
@@ -298,10 +339,10 @@ function mountPlayer(n, raw = String(n)) {
         ${avatar(p.n, "home", 64)}
         <div class="id">
           <h1>${esc(p.name)} <span class="shirt">n°${p.n}</span></h1>
-          <p>${esc(M.POS_LABEL[p.pos])} · ${p.pos} · réf. ${p.code} · ${p.starter ? "titulaire" : "remplaçante"}</p>
+          <p>${esc(M.POS_LABEL[p.pos])} · ${p.pos} · réf. ${p.code} · ${p.starter ? "titulaire" : "remplaçant"}</p>
         </div>
         <div id="player-status" class="head-status"></div>
-        <button class="btn ghost star" data-act="star" data-n="${p.n}" aria-pressed="${state.starred.has(p.n)}">${state.starred.has(p.n) ? "★ Surveillée" : "☆ Surveiller"}</button>
+        <button class="btn ghost star" data-act="star" data-n="${p.n}" aria-pressed="${state.starred.has(p.n)}">${state.starred.has(p.n) ? "★ Surveillé" : "☆ Surveiller"}</button>
       </header>
       <div class="player-grid">
         <section class="panel live">
@@ -387,22 +428,128 @@ function updatePlayer(n) {
 // ---------------------------------------------------------------- vue effectif
 function mountSquad() {
   $("#view").innerHTML = `
+    <div class="squad-grid">
+      <section class="panel squad-main">
+        <header class="panel-head"><h2>Effectif · avant match</h2><span class="meta">Forme du matin (questionnaire + charge) et prévision Timestral à 7 jours</span></header>
+        <div class="table-wrap"><table class="squad-table">
+          <thead><tr>
+            <th scope="col"><button data-sort="n">N°</button></th>
+            <th scope="col">Joueur</th>
+            <th scope="col">Poste</th>
+            <th scope="col"><button data-sort="forme">Forme</button></th>
+            <th scope="col"><button data-sort="sleep">Sommeil</button></th>
+            <th scope="col"><button data-sort="sore">Courbatures</button></th>
+            <th scope="col"><button data-sort="acwr">Charge A/C</button></th>
+            <th scope="col">7 jours</th>
+            <th scope="col">En match</th>
+          </tr></thead>
+          <tbody id="squad-body"></tbody>
+        </table></div>
+      </section>
+      <aside id="squad-stats" class="squad-side" aria-label="Statistiques collectives"></aside>
+    </div>`;
+}
+
+function squadStatsHTML() {
+  const players = M.PLAYERS;
+  const avg = (arr) => arr.reduce((a, b) => a + b, 0) / Math.max(1, arr.length);
+  const avgForme = Math.round(avg(players.map((p) => p.forme)));
+  const starters = players.filter((p) => p.starter);
+  const bench = players.filter((p) => !p.starter);
+  const avgStart = Math.round(avg(starters.map((p) => p.forme)));
+  const avgBench = Math.round(avg(bench.map((p) => p.forme)));
+
+  const okN = players.filter((p) => p.forme >= 75).length;
+  const watchN = players.filter((p) => p.forme >= 60 && p.forme < 75).length;
+  const outN = players.filter((p) => p.forme < 60).length;
+
+  const avgSleep = avg(players.map((p) => p.wellness.sleepH)).toFixed(1).replace(".", ",");
+  const lowSleep = players.filter((p) => p.wellness.sleepH < 7).length;
+  const highSore = players.filter((p) => p.wellness.soreness >= 4).length;
+  const highAcwr = players.filter((p) => p.wellness.acwr > 1.3).length;
+
+  const lines = [
+    { key: "G", label: "Gardiens" },
+    { key: "D", label: "Défense" },
+    { key: "M", label: "Milieu" },
+    { key: "A", label: "Attaque" },
+  ].map((l) => {
+    const grp = players.filter((p) => p.line === l.key);
+    const f = Math.round(avg(grp.map((p) => p.forme)));
+    const onPitch = grp.map((p) => state.snap.byN[p.n]).filter(Boolean);
+    const res = onPitch.length ? Math.round(avg(onPitch.map((s) => s.reserve))) : null;
+    const cls = (res ?? f) >= 75 ? "ok" : (res ?? f) >= 60 ? "watch" : "out";
+    return `<li>
+      <span class="line-name">${l.label}</span>
+      <span class="bar ${cls}" style="--v:${res ?? f}"><i></i></span>
+      <span class="line-vals"><b>${f}</b>${res !== null ? ` <small>· ${res}%</small>` : ""}</span>
+    </li>`;
+  }).join("");
+
+  const flagged = [...players]
+    .map((p) => ({ p, flags: M.wellnessFactors(p).filter((f) => f.flag) }))
+    .sort((a, b) => b.flags.length - a.flags.length || a.p.forme - b.p.forme)
+    .slice(0, 3);
+
+  const doneSubs = state.subs.filter((s) => s.minute <= state.snap.minute);
+  const usedIn = new Set(doneSubs.map((s) => s.in));
+  const availBench = bench
+    .filter((p) => !usedIn.has(p.n) && p.pos !== "GB")
+    .sort((a, b) => b.forme - a.forme)
+    .slice(0, 3);
+
+  return `
     <section class="panel">
-      <header class="panel-head"><h2>Effectif · avant match</h2><span class="meta">Forme du matin (questionnaire + charge) et prévision Timestral à 7 jours</span></header>
-      <div class="table-wrap"><table class="squad-table">
-        <thead><tr>
-          <th scope="col"><button data-sort="n">N°</button></th>
-          <th scope="col">Joueuse</th>
-          <th scope="col">Poste</th>
-          <th scope="col"><button data-sort="forme">Forme</button></th>
-          <th scope="col"><button data-sort="sleep">Sommeil</button></th>
-          <th scope="col"><button data-sort="sore">Courbatures</button></th>
-          <th scope="col"><button data-sort="acwr">Charge A/C</button></th>
-          <th scope="col">7 jours</th>
-          <th scope="col">En match</th>
-        </tr></thead>
-        <tbody id="squad-body"></tbody>
-      </table></div>
+      <header class="panel-head"><h2>Synthèse groupe</h2><span class="meta">${players.length} joueurs</span></header>
+      <div class="kpi-row">
+        <div class="kpi">
+          <span class="kpi-label">Forme moyenne</span>
+          <strong class="kpi-val ${avgForme >= 75 ? "ok" : avgForme >= 60 ? "watch" : "out"}">${avgForme}<span>/100</span></strong>
+          <small class="kpi-sub">XI : ${avgStart} · Banc : ${avgBench}</small>
+        </div>
+        <div class="kpi">
+          <span class="kpi-label">Sommeil moyen</span>
+          <strong class="kpi-val">${avgSleep}<span> h</span></strong>
+          <small class="kpi-sub ${lowSleep ? "hot" : ""}">${lowSleep} sous 7 h</small>
+        </div>
+      </div>
+      <div class="dist-bar" aria-label="Répartition forme : ${okN} prêts, ${watchN} à surveiller, ${outN} diminués">
+        <span class="dist-ok" style="flex:${okN}"></span>
+        <span class="dist-watch" style="flex:${watchN}"></span>
+        <span class="dist-out" style="flex:${outN}"></span>
+      </div>
+      <p class="dist-legend">
+        <span><i class="sw ok"></i>${okN} prêts</span>
+        <span><i class="sw watch"></i>${watchN} vigilance</span>
+        <span><i class="sw out"></i>${outN} entamés</span>
+      </p>
+      <div class="stat-alerts">
+        <span>Courbatures ≥ 4/5 : <b class="${highSore ? "hot" : ""}">${highSore}</b></span>
+        <span>Charge A/C &gt; 1,3 : <b class="${highAcwr ? "hot" : ""}">${highAcwr}</b></span>
+      </div>
+    </section>
+
+    <section class="panel">
+      <header class="panel-head"><h2>Par ligne</h2><span class="meta">Forme matin · réserve live</span></header>
+      <ul class="line-list">${lines}</ul>
+    </section>
+
+    <section class="panel">
+      <header class="panel-head"><h2>Vigilance &amp; banc</h2><span class="meta">${doneSubs.length}/${M.MAX_SUBS} changements</span></header>
+      <p class="mini-title">Signaux avant match</p>
+      <ul class="mini-list">${flagged.map(({ p, flags }) => `
+        <li><a href="#/joueuse/${p.n}" data-focus="sq-f-${p.n}">
+          <span class="mini-num">n°${p.n}</span>
+          <span class="mini-who"><b>${esc(p.name)}</b><small>${flags.length ? flags.map((f) => f.label.toLowerCase()).slice(0, 2).join(" · ") : "forme basse"}</small></span>
+          <span class="chip ${p.forme < 60 ? "out" : "watch"}">${p.forme}</span>
+        </a></li>`).join("")}</ul>
+      <p class="mini-title">Relais frais disponibles</p>
+      <ul class="mini-list">${availBench.length ? availBench.map((p) => `
+        <li><a href="#/joueuse/${p.n}" data-focus="sq-b-${p.n}">
+          <span class="mini-num">n°${p.n}</span>
+          <span class="mini-who"><b>${esc(p.name)}</b><small>${p.pos} · A/C ${p.wellness.acwr.toFixed(2).replace(".", ",")}</small></span>
+          <span class="chip ok">${p.forme}</span>
+        </a></li>`).join("") : `<li class="muted" style="padding:4px 0">Plus de joueur de champ disponible.</li>`}</ul>
     </section>`;
 }
 
@@ -433,7 +580,196 @@ function updateSquad() {
         <td>${st ? `<span class="chip ${STATUS[st.status].cls}">${pct(st.reserve)}</span>` : `<span class="muted">—</span>`}</td>
       </tr>`;
     }).join(""));
+    setHTML($("#squad-stats"), squadStatsHTML());
   });
+}
+
+// ---------------------------------------------------------------- vue avant match
+const LINE_NAME = { G: "Gardiens", D: "Défenseurs", M: "Milieux", A: "Attaquants" };
+const RISK_TEXT = { high: "risque de blessure élevé", medium: "risque modéré", low: "" };
+const formeLevel = (f) => (f >= 75 ? "ok" : f >= 60 ? "watch" : "out");
+const plural = (n, w) => `${n} ${w}${n > 1 ? "s" : ""}`;
+
+function mountPrematch() {
+  $("#view").innerHTML = `
+    <div class="match-grid prematch">
+      <section class="panel pitch-panel">
+        <header class="panel-head"><h2>Composition · 4-3-3</h2>
+          <div class="tabs" role="tablist" aria-label="Composition affichée">
+            <button role="tab" id="xi-tab-proposed" aria-controls="lineup" data-xiview="proposed">Proposée</button>
+            <button role="tab" id="xi-tab-current" aria-controls="lineup" data-xiview="current">Actuelle</button>
+          </div></header>
+        <div id="lineup" class="pitch-box" role="tabpanel"></div>
+        <p class="legend">
+          <span><i class="sw ok"></i>Forme ≥ 75</span>
+          <span><i class="sw watch"></i>60 à 74</span>
+          <span><i class="sw out"></i>Sous 60</span>
+          <span><i class="sw changed"></i>Poste changé par la proposition</span>
+        </p>
+      </section>
+      <div class="side">
+        <div id="xi-board"></div>
+        <section class="panel reserve-panel">
+          <header class="panel-head"><h2>Effectif · ${M.PLAYERS.length} joueurs</h2><span class="meta">Forme du matin · risque de blessure</span></header>
+          <ol id="roster" class="res-list"></ol>
+          <p class="panel-foot">Indice d'un joueur à un poste : ½ niveau habituel + ½ forme du jour − risque de blessure, réduit hors de son poste.</p>
+        </section>
+      </div>
+    </div>`;
+  const box = $("#lineup");
+  const syncLineupHover = (n, scroll = false) => {
+    box.querySelectorAll("g.pl.is-hovered").forEach((el) => el.classList.remove("is-hovered"));
+    if (n != null) {
+      const g = box.querySelector(`g.pl[data-n="${n}"]`);
+      if (g) g.classList.add("is-hovered");
+    }
+    syncListHover("#roster", "ro-", n, scroll);
+  };
+  box.addEventListener("pointermove", (e) => {
+    const g = e.target.closest("g[data-n]");
+    const n = g ? Number(g.dataset.n) : null;
+    if (n !== state.hoverN) { state.hoverN = n; syncLineupHover(n, true); }
+  });
+  box.addEventListener("pointerleave", () => {
+    state.hoverN = null;
+    syncLineupHover(null);
+  });
+  const roster = $("#roster");
+  roster.addEventListener("pointerover", (e) => {
+    const row = e.target.closest(".res-row[data-focus^='ro-']");
+    const n = row ? Number(row.dataset.focus.slice(3)) : null;
+    if (n !== state.hoverN) { state.hoverN = n; syncLineupHover(n, false); }
+  });
+  roster.addEventListener("pointerleave", () => {
+    state.hoverN = null;
+    syncLineupHover(null);
+  });
+  const open = (e) => {
+    const g = e.target.closest("g[data-n]");
+    if (g) location.hash = `#/joueuse/${g.dataset.n}`;
+  };
+  box.addEventListener("click", open);
+  box.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(e); } });
+  $(".prematch [role=tablist]").addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    state.xiView = state.xiView === "proposed" ? "current" : "proposed";
+    renderPrematch();
+    $(`#xi-tab-${state.xiView}`).focus();
+  });
+}
+
+function renderPrematch() {
+  const box = $("#lineup");
+  if (!box) return;
+  const prop = M.proposeXI();
+  const changedSlots = new Set(prop.changes.map((c) => c.slot));
+  const shown = state.xiView === "current" ? prop.current : prop.proposed;
+  document.querySelectorAll("[data-xiview]").forEach((t) => {
+    const on = t.dataset.xiview === state.xiView;
+    t.setAttribute("aria-selected", String(on));
+    t.tabIndex = on ? 0 : -1;
+  });
+  box.setAttribute("aria-labelledby", `xi-tab-${state.xiView}`);
+
+  setHTML(box, lineupSVG(shown.map((n, i) => {
+    const p = M.byN[n], slot = M.FORMATION[i];
+    const off = p.pos !== slot.pos ? ` (${p.pos})` : "";
+    return {
+      n, x: slot.slot[0], y: slot.slot[1], forme: p.forme, level: formeLevel(p.forme),
+      changed: changedSlots.has(i),
+      label: `${slot.pos}${off} · ${p.forme}`,
+      aria: `${p.name}, ${M.POS_LABEL[slot.pos]}, forme ${p.forme}`,
+    };
+  })));
+
+  // Carte de proposition
+  let board;
+  if (prop.changes.length) {
+    board = `
+      <section class="panel board proposal" aria-label="Composition conseillée">
+        <header class="panel-head">
+          <h2 id="xi-title" tabindex="-1">Composition conseillée</h2>
+          <span class="board-count">${plural(prop.changes.length, "changement")}</span>
+        </header>
+        <p class="xi-index">Indice d'équipe <strong>${prop.index.current} → ${prop.index.proposed}</strong></p>
+        <ul class="xi-changes">${prop.changes.map((c) => `
+          <li>
+            <div class="xi-change">
+              <span class="xi-pos" title="${esc(M.POS_LABEL[c.pos])}">${c.pos}</span>
+              <a class="xi-who out" href="#/joueuse/${c.out.n}">${avatar(c.out.n, "out", 30)}<span><b>${esc(c.out.name)}</b><small>Forme ${c.out.forme}</small></span></a>
+              <span class="xi-arrow" aria-hidden="true">→</span><span class="sr">remplacé par</span>
+              <a class="xi-who in" href="#/joueuse/${c.in.n}">${avatar(c.in.n, "in", 30)}<span><b>${esc(c.in.name)}</b><small>Forme ${c.in.forme}</small></span></a>
+              <span class="xi-gain" title="Gain d'indice">${c.gain >= 0 ? "+" : "−"}${Math.abs(c.gain)}</span>
+            </div>
+            <p class="xi-why">${c.why.length ? `${esc(c.out.name)} : ${esc(c.why.join(", "))}.` : `${esc(c.in.name)} apporte plus à ce poste.`}${c.fit < 1 ? ` ${esc(c.in.name)} joue hors de son poste habituel (${c.in.pos}).` : ""}${c.moves.map((m) => ` ${esc(m.player.name)} passe de ${m.from} à ${m.to}.`).join("")}</p>
+          </li>`).join("")}
+        </ul>
+        ${state.xiDecision === "keep" ? `<p class="board-note">Vous avez gardé la composition actuelle. La proposition reste disponible.</p>` : ""}
+        <div class="board-actions">
+          <button class="btn go" data-act="xi-accept">Valider la composition</button>
+          <button class="btn ghost" data-act="xi-keep">Garder l'actuelle</button>
+        </div>
+      </section>`;
+  } else {
+    const changed = M.startingXI().some((n, i) => n !== M.DEFAULT_XI[i]);
+    board = `
+      <section class="panel board calm" aria-label="Composition">
+        <header class="panel-head"><h2 id="xi-title" tabindex="-1">Composition</h2><span class="meta">Indice d'équipe ${prop.index.current}</span></header>
+        <p class="board-note">${state.xiDecision === "accept"
+          ? "Composition validée. Le match en direct démarre avec ce onze ; aucun autre changement n'est conseillé."
+          : "La composition actuelle est déjà la meilleure option du jour."}</p>
+        ${changed ? `<div class="board-actions"><button class="btn link" data-act="xi-reset">Revenir à la composition d'origine</button></div>` : ""}
+      </section>`;
+  }
+  keepFocus(() => setHTML($("#xi-board"), board));
+
+  // Effectif complet, par ligne
+  const inProp = new Set(prop.proposed), inCur = new Set(prop.current);
+  const rows = ["G", "D", "M", "A"].map((line) => {
+    const ps = M.PLAYERS.filter((p) => p.line === line)
+      .sort((a, b) => (inProp.has(b.n) - inProp.has(a.n)) || b.forme - a.forme);
+    return `<li class="res-group">${LINE_NAME[line]}</li>` + ps.map((p) => {
+      const entering = inProp.has(p.n) && !inCur.has(p.n), leaving = inCur.has(p.n) && !inProp.has(p.n);
+      const chip = entering ? `<span class="chip ok">Entre</span>` : leaving ? `<span class="chip out">Sort</span>`
+        : inProp.has(p.n) ? `<span class="chip ok">Titulaire</span>` : `<span class="chip">Banc</span>`;
+      const risk = M.injuryRisk(p).level;
+      const lvl = formeLevel(p.forme);
+      return `<li>
+        <a class="res-row ${lvl}" href="#/joueuse/${p.n}" data-focus="ro-${p.n}">
+          ${avatar(p.n, entering ? "in" : leaving ? "out" : "home", 34)}
+          <span class="who"><b>${esc(p.name)}</b><small>${p.pos} · niveau ${p.niveau}</small></span>
+          <span class="meter"><span class="bar ${lvl}" style="--v:${p.forme}"><i></i></span>${RISK_TEXT[risk] ? `<small class="risk ${risk}">${RISK_TEXT[risk]}</small>` : ""}</span>
+          <span class="val">${p.forme}</span>
+          ${chip}
+        </a></li>`;
+    }).join("");
+  }).join("");
+  keepFocus(() => {
+    setHTML($("#roster"), rows);
+    syncListHover("#roster", "ro-", state.hoverN, false);
+  });
+}
+
+async function decideXI(decision) {
+  const prop = M.proposeXI();
+  if (decision === "accept" || decision === "reset") {
+    M.setStartingXI(decision === "accept" ? prop.proposed : M.DEFAULT_XI);
+    // Le match en direct repart de cette composition : changements et alertes passés sont effacés.
+    Object.assign(state, { subs: [], snoozed: new Map(), decisions: [], announced: new Set(), pinned: null });
+  }
+  state.xiDecision = decision === "reset" ? null : decision;
+  if (decision === "accept") {
+    const ins = prop.changes.map((c) => `n°${c.in.n}`);
+    toast(ins.length ? `Composition validée : ${ins.join(" et ")} titulaire${ins.length > 1 ? "s" : ""}.` : "Composition validée.");
+  } else if (decision === "keep") toast("Composition actuelle conservée.");
+  else toast("Composition d'origine rétablie.");
+  refresh(true);
+  // Le bouton cliqué a disparu avec l'ancienne carte : le focus clavier reprend sur son titre.
+  if (!document.activeElement || document.activeElement === document.body) $("#xi-title")?.focus();
+  if (decision === "reset") return;
+  const res = await sendLineupFeedback(prop, decision);
+  if (!res.ok) toast("La décision n'a pas pu être envoyée au backend. Elle reste appliquée ici.");
 }
 
 // ---------------------------------------------------------------- dialogue « Détails »
@@ -503,12 +839,24 @@ document.addEventListener("click", (e) => {
       const r = findReco(out);
       if (r) { decideLockUntil = performance.now() + LOCK_MS; decide(r, a); }
     } else if (a === "why") { const r = findReco(out); if (r) openWhy(r); }
+    else if (a === "xi-accept" || a === "xi-keep" || a === "xi-reset") {
+      // Le 2e clic d'un double-clic tomberait sur la carte redessinée : on l'ignore.
+      if (e.detail > 1 || performance.now() < decideLockUntil) return;
+      decideLockUntil = performance.now() + LOCK_MS;
+      decideXI(a.slice(3));
+    }
     else if (a === "star") {
       const n = Number(act.dataset.n);
       state.starred.has(n) ? state.starred.delete(n) : state.starred.add(n);
       act.setAttribute("aria-pressed", String(state.starred.has(n)));
-      act.textContent = state.starred.has(n) ? "★ Surveillée" : "☆ Surveiller";
+      act.textContent = state.starred.has(n) ? "★ Surveillé" : "☆ Surveiller";
     }
+    return;
+  }
+  const xiTab = e.target.closest("[data-xiview]");
+  if (xiTab) {
+    state.xiView = xiTab.dataset.xiview;
+    renderPrematch();
     return;
   }
   const tab = e.target.closest("[data-tab]");
@@ -591,12 +939,20 @@ function parseRoute() {
     return { view: "player", n: Number(arg), raw };
   }
   if (v === "effectif") return { view: "squad" };
+  if (v === "avant-match") return { view: "prematch" };
   return { view: "match" };
 }
 
 function mount() {
   state.route = parseRoute();
   const r = state.route;
+  document.body.dataset.view = r.view;
+  const replay = $(".replay");
+  if (replay) replay.hidden = r.view === "prematch";
+  if (r.view === "prematch" && state.playing) {
+    state.playing = false;
+    renderReplayControls();
+  }
   document.querySelectorAll("[data-nav]").forEach((a) => {
     const on = a.dataset.nav === (r.view === "player" ? "squad" : r.view);
     on ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
@@ -605,6 +961,7 @@ function mount() {
   state.hoverN = null;
   if (r.view === "player") mountPlayer(r.n, r.raw);
   else if (r.view === "squad") mountSquad();
+  else if (r.view === "prematch") mountPrematch();
   else mountMatch();
   refresh(true);
   drawPitch(true);
@@ -629,6 +986,7 @@ function refresh(force = false) {
   const v = state.route.view;
   if (v === "match") updateMatch();
   else if (v === "player") updatePlayer(state.route.n);
+  else if (v === "prematch") renderPrematch();
   else updateSquad();
 }
 
