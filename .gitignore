@@ -10,5 +10,5 @@ __pycache__/
 __pycache__/
 .pytest_cache/
 *.pdf
-data/
-weights/
+/data/
+/weights/
