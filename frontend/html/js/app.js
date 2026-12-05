@@ -1,5 +1,5 @@
 import * as M from "./mock.js";
-import { seriesChart, sparkline } from "./charts.js";
+import { seriesChart, sparkline, bindChartHover } from "./charts.js";
 import { pitchSVG } from "./pitch.js";
 import { avatar } from "./avatar.js";
 import { sendFeedback, checkServices, LIVE_API } from "./api.js";
@@ -63,9 +63,9 @@ function renderTop() {
   const m = state.snap.minute;
   const sc = score(state.clock);
   setHTML($("#score"), `
-    <span class="team">${M.TEAMS.home.short}</span>
-    <span class="goals">${sc.home}<i>-</i>${sc.away}</span>
-    <span class="team">${M.TEAMS.away.short}</span>
+    <span class="team-wrap"><i class="kit-pip home" aria-hidden="true"></i><span class="team">${M.TEAMS.home.short}</span></span>
+    <span class="goals">${sc.home}<i>:</i>${sc.away}</span>
+    <span class="team-wrap"><span class="team team-away">${M.TEAMS.away.short}</span><i class="kit-pip away" aria-hidden="true"></i></span>
     <span class="minute">${m}'</span>`);
   const alerts = state.snap.recos.length;
   const bell = $("#bell");
@@ -85,6 +85,7 @@ function renderClock() {
   const range = $("#seek");
   if (!seeking) range.value = total;
   range.style.setProperty("--p", `${(Number(range.value) / Number(range.max)) * 100}%`);
+  range.setAttribute("aria-valuetext", `${mm} min ${ss} s`);
 }
 
 function renderReplayControls() {
@@ -122,16 +123,11 @@ function renderMarks() {
 }
 
 // ---------------------------------------------------------------- carte de changement
-const SWAP = `<span class="swap" aria-hidden="true"><svg viewBox="0 0 28 20" width="28" height="20">
-  <path d="M3 3 C8 3 10 6 10 12 L10 16" fill="none" stroke="#e5493f" stroke-width="2" stroke-linecap="round"/><path d="M6.6 13 L10 16.6 L13.4 13" fill="none" stroke="#e5493f" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M18 17 L18 7 C18 5 20 4 25 4" fill="none" stroke="#3dbb74" stroke-width="2" stroke-linecap="round"/><path d="M14.6 10 L18 6.4 L21.4 10" fill="none" stroke="#3dbb74" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-</svg></span>`;
-
 function subRow(p, kind, value) {
   return `
     <a class="sub-row ${kind}" href="#/joueuse/${p.n}">
       <span class="sub-dir">${kind === "out" ? "Sort" : "Entre"}</span>
-      ${avatar(p.n, kind, 40)}
+      ${avatar(p.n, kind, 36)}
       <span class="sub-who"><b>${esc(p.name)}</b><small>${esc(M.POS_LABEL[p.pos])}</small></span>
       <span class="sub-val"><b>${value.text}</b><span class="bar ${kind}" style="--v:${Math.round(value.v)}"><i></i></span></span>
     </a>`;
@@ -159,32 +155,36 @@ function boardHTML(recos) {
   const r = recos.find((x) => x.out.n === state.pinned) || recos[0];
   state.pinned = r.out.n;
   const others = recos.length - 1;
+  const delta = Math.round(r.in.forme - r.reserve);
+  const bridge = delta > 0
+    ? `Écart de fraîcheur <strong>+${delta} pts</strong>`
+    : "Relais frais poste pour poste";
   return `
     <section class="panel board alert" aria-label="Changement conseillé">
       <header class="panel-head">
         <h2>Changement conseillé <span class="board-min">${r.minute}'</span></h2>
-        ${others ? `<span class="board-count">+${others} autre${others > 1 ? "s" : ""} alerte${others > 1 ? "s" : ""}</span>` : ""}
+        ${others ? `<span class="board-count">+${others} autre${others > 1 ? "s" : ""}</span>` : ""}
       </header>
       <div class="sub-pair">
         ${subRow(r.out, "out", { text: `Réserve ${r.reserve} %`, v: r.reserve })}
+        <div class="sub-bridge" aria-hidden="true"><span>${bridge}</span></div>
         ${subRow(r.in, "in", { text: `Forme ${r.in.forme}`, v: r.in.forme })}
-        ${SWAP}
       </div>
       <p class="board-eta">${M.etaPhrase(r.eta, { html: true })}</p>
       <p class="board-reason">${esc(r.detail)}</p>
       <div class="board-actions">
         <button class="btn go" data-act="accept" data-out="${r.out.n}">Valider le changement</button>
         <button class="btn ghost" data-act="snooze" data-out="${r.out.n}">Ignorer ${SNOOZE_MIN} min</button>
-        <button class="btn link" data-act="why" data-out="${r.out.n}">Pourquoi ?</button>
+        <button class="btn link" data-act="why" data-out="${r.out.n}">Détails</button>
       </div>
     </section>`;
 }
 
 function decisionsLine() {
   const d = state.decisions;
-  if (!d.length) return "Chaque décision du staff devient un score Langfuse.";
+  if (!d.length) return "Aucune décision enregistrée sur ce match.";
   const agreed = d.filter((x) => x.decision === "accept").length;
-  return `${d.length} décision${d.length > 1 ? "s" : ""} du staff · accord avec l'IA ${agreed}/${d.length}`;
+  return `${d.length} décision${d.length > 1 ? "s" : ""} du staff · ${agreed} changement${agreed > 1 ? "s" : ""} validé${agreed > 1 ? "s" : ""}`;
 }
 
 // ---------------------------------------------------------------- vue match
@@ -254,10 +254,10 @@ function updateMatch() {
       const kit = s.player.n === state.pinned && snap.recos.length ? "out" : "home";
       const eta = s.status === "ok" ? "" : M.formatEta(s.eta).main;
       return `<li>
-        <a class="res-row" href="#/joueuse/${s.player.n}" data-focus="row-${s.player.n}">
-          ${avatar(s.player.n, kit, 38)}
+        <a class="res-row ${s.status}" href="#/joueuse/${s.player.n}" data-focus="row-${s.player.n}">
+          ${avatar(s.player.n, kit, 34)}
           <span class="who"><b>${esc(s.player.name)}</b><small>${s.player.pos}${s.entered ? ` · entrée ${s.entered}'` : ""}${state.starred.has(s.player.n) ? " · ★" : ""}</small></span>
-          <span class="meter"><span class="bar" style="--v:${Math.round(s.reserve)}"><i></i></span>${eta ? `<small>${esc(eta)}</small>` : ""}</span>
+          <span class="meter"><span class="bar ${s.status}" style="--v:${Math.round(s.reserve)}"><i></i></span>${eta ? `<small>${esc(eta)}</small>` : ""}</span>
           <span class="val">${pct(s.reserve)}</span>
           <span class="chip ${st.cls}">${st.label}</span>
         </a></li>`;
@@ -282,13 +282,15 @@ function mountPlayer(n, raw = String(n)) {
   const p = M.byN[n];
   if (!p) { $("#view").innerHTML = `<section class="panel"><p class="empty">Aucune joueuse n°${esc(raw)}. <a href="#/effectif">Voir l'effectif</a>.</p></section>`; return; }
   const fs = M.formeSeries(p);
-  const formeChart = seriesChart({
+  const formeOpts = {
     width: 520, height: 190, xMin: -13, xMax: 7, yMin: 20, yMax: 100,
     history: fs.history, forecast: fs.forecast, nowX: 0, nowLabel: "Ce matin",
     yTicks: [40, 60, 80, 100], xTicks: [-13, -7, 0, 7],
     xFmt: (x) => (x === 0 ? "J" : x > 0 ? `J+${x}` : `J${x}`),
+    unit: "/100",
     label: `Forme du matin sur 14 jours et prévision à 7 jours pour la n°${n}`,
-  });
+  };
+  const formeChart = seriesChart(formeOpts);
   $("#view").innerHTML = `
     <div class="player">
       <header class="panel player-head">
@@ -318,11 +320,12 @@ function mountPlayer(n, raw = String(n)) {
             <div class="forme-score"><span class="big">${p.forme}</span><small>/100</small></div>
             <ul class="factors">${M.wellnessFactors(p).map((f) => `
               <li class="${f.flag ? "flag" : ""}"><span>${f.label}</span><b>${f.value}</b>${f.flag ? `<em>pèse</em>` : ""}</li>`).join("")}</ul>
-            <div class="chart-box small">${formeChart}</div>
+            <div id="morning-chart" class="chart-box small">${formeChart}</div>
           </div>
         </section>
       </div>
     </div>`;
+  bindChartHover($("#morning-chart"), formeOpts);
 }
 
 function updatePlayer(n) {
@@ -354,7 +357,7 @@ function updatePlayer(n) {
         const q = fc.find((f) => f.x === end + st.eta.mid);
         if (q) crossing = { x: q.x, y: M.THRESHOLD, label: `~${st.eta.mid} min` };
       }
-      setHTML($("#live-chart"), seriesChart({
+      const liveOpts = {
         width: 640, height: 250, xMin: 0, xMax: Math.max(M.MATCH_MINUTES, end + M.HORIZON),
         yMin: isHR ? 130 : 0, yMax: isHR ? 200 : 100,
         history: hist, forecast: fc, nowX: st ? end : null,
@@ -363,8 +366,12 @@ function updatePlayer(n) {
         yTicks: isHR ? [140, 160, 180, 200] : [0, 25, 50, 75, 100],
         xTicks: [0, 15, 30, 45, 60, 75, 90, 105],
         xFmt: (x) => `${x}'`,
+        unit: isHR ? " bpm" : " %",
         label: isHR ? `Fréquence cardiaque de la n°${n} et prévision` : `Réserve de la n°${n} et prévision Timestral`,
-      }));
+      };
+      const liveBox = $("#live-chart");
+      setHTML(liveBox, seriesChart(liveOpts));
+      bindChartHover(liveBox, liveOpts);
       if (!st) $("#live-caption").textContent = `Sortie à la ${sub.minute}e.`;
       else if (isHR) $("#live-caption").innerHTML = `Cardio actuel <b>${Math.round(st.hr)} bpm</b>. La zone ombrée est la fourchette prévue (q10–q90).`;
       else $("#live-caption").innerHTML = `Réserve <b>${pct(st.reserve)}</b> de son intensité habituelle. ${M.etaPhrase(st.eta, { html: true })}. Zone ombrée : fourchette prévue par Timestral (q10–q90).`;
@@ -419,9 +426,9 @@ function updateSquad() {
         <td><a class="who-cell" href="#/joueuse/${p.n}" data-focus="sq-${p.n}">${avatar(p.n, "home", 32)}<span><b>${esc(p.name)}${state.starred.has(p.n) ? ` <i class="star-mark">★</i>` : ""}</b><small>${p.starter ? "titulaire" : "banc"}</small></span></a></td>
         <td class="muted">${p.pos}</td>
         <td><span class="bar ${level}" style="--v:${p.forme}"><i></i></span> <b class="val">${p.forme}</b></td>
-        <td class="${w.sleepH < 7 ? "hot" : ""}">${String(w.sleepH).replace(".", ",")} h</td>
-        <td class="${w.soreness >= 4 ? "hot" : ""}">${w.soreness}/5</td>
-        <td class="${w.acwr > 1.3 ? "hot" : ""}">${w.acwr.toFixed(2).replace(".", ",")}</td>
+        <td class="mono ${w.sleepH < 7 ? "hot" : ""}">${String(w.sleepH).replace(".", ",")} h</td>
+        <td class="mono ${w.soreness >= 4 ? "hot" : ""}">${w.soreness}/5</td>
+        <td class="mono ${w.acwr > 1.3 ? "hot" : ""}">${w.acwr.toFixed(2).replace(".", ",")}</td>
         <td>${sparkline({ history: fs.history.slice(-7), forecast: fs.forecast, yMin: 20, yMax: 100, threshold: 60, label: `Forme de la n°${p.n}, 7 jours passés et prévus` })}</td>
         <td>${st ? `<span class="chip ${STATUS[st.status].cls}">${pct(st.reserve)}</span>` : `<span class="muted">—</span>`}</td>
       </tr>`;
@@ -429,21 +436,30 @@ function updateSquad() {
   });
 }
 
-// ---------------------------------------------------------------- dialogue « Pourquoi ? »
+// ---------------------------------------------------------------- dialogue « Détails »
 function openWhy(reco) {
   const tr = M.traceFor(reco);
   $("#why-body").innerHTML = `
     <header class="why-head">
-      <h2 id="why-title">Pourquoi sortir la n°${reco.out.n} ?</h2>
-      <p class="meta">Exécution ${esc(tr.id)} · ${tr.latency.replace(".", ",")} s · ${tr.cost.replace(".", ",")} €</p>
+      <h2 id="why-title">Pourquoi sortir la n°${reco.out.n} à la ${reco.minute}e ?</h2>
+      <p class="meta">Relais conseillé : n°${reco.in.n} · ${esc(M.POS_LABEL[reco.out.pos])}</p>
     </header>
-    <ol class="steps">${tr.steps.map((s) => `
-      <li><div class="step-head"><b>${esc(s.agent)}</b><span class="model">${esc(s.model)}</span></div>
-        ${s.text ? `<p>${esc(s.text)}</p>` : ""}${s.code ? `<pre><code>${esc(s.code)}</code></pre>` : ""}</li>`).join("")}
-    </ol>
-    <p class="why-foot">${LIVE_API && reco.trace_url
-      ? `<a href="${esc(reco.trace_url)}" target="_blank" rel="noopener">Ouvrir la trace dans Langfuse</a>`
-      : `Données de démonstration : le lien vers la trace Langfuse s'affichera ici quand le backend renverra <code>trace_url</code>.`}</p>`;
+    <div class="why-summary">
+      <p>${esc(reco.reason)}</p>
+      <p>La tendance sur les 10 dernières minutes et l'élévation cardiaque confirment une baisse d'intensité individuelle, indépendante du rythme collectif.</p>
+    </div>
+    <details class="why-tech">
+      <summary>Journal d'analyse &amp; trace technique (${tr.latency.replace(".", ",")} s)</summary>
+      <div class="why-tech-body">
+        <ol class="steps">${tr.steps.map((s) => `
+          <li><div class="step-head"><b>${esc(s.agent)}</b><span class="model">${esc(s.model)}</span></div>
+            ${s.text ? `<p>${esc(s.text)}</p>` : ""}${s.code ? `<pre><code>${esc(s.code)}</code></pre>` : ""}</li>`).join("")}
+        </ol>
+        <p class="why-foot">Exécution ${esc(tr.id)} · ${tr.cost.replace(".", ",")} € · ${LIVE_API && reco.trace_url
+          ? `<a href="${esc(reco.trace_url)}" target="_blank" rel="noopener">Ouvrir dans Langfuse</a>`
+          : `Données de démonstration (lien Langfuse disponible avec <code>?api</code>).`}</p>
+      </div>
+    </details>`;
   $("#why").showModal();
 }
 
@@ -518,6 +534,16 @@ document.addEventListener("pointerdown", (e) => { if (!menu.hidden && !e.target.
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !menu.hidden) { setMenu(false); gear.focus(); } });
 
 $("#why-close").addEventListener("click", () => $("#why").close());
+if (!("closedBy" in HTMLDialogElement.prototype)) {
+  const dlg = $("#why");
+  const outside = (e) => {
+    const r = dlg.getBoundingClientRect();
+    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+  };
+  let pressedOutside = false;
+  dlg.addEventListener("pointerdown", (e) => { pressedOutside = outside(e); });
+  dlg.addEventListener("pointerup", (e) => { if (pressedOutside && outside(e)) dlg.close(); });
+}
 $("#play").addEventListener("click", () => {
   if (state.clock >= M.MATCH_MINUTES * 60) state.clock = 0;
   state.playing = !state.playing;
@@ -631,13 +657,15 @@ async function services() {
   const res = await checkServices();
   $("#services").innerHTML = res.map((s) => `<li class="${s.ok ? "up" : "down"}"><i></i>${s.label}<span>${s.ok ? "joignable" : "injoignable"}</span></li>`).join("");
   const allUp = res.every((s) => s.ok);
+  const cls = allUp ? "ok" : (LIVE_API ? "down" : "demo");
+  const text = allUp ? "Services OK" : (LIVE_API ? "Hors ligne" : "Mode démo");
   const sys = $("#sys");
-  let cls = "ok", text = "Système opérationnel";
-  if (!allUp && !LIVE_API) { cls = "demo"; text = "Données de démo"; }
-  else if (!allUp) { cls = "down"; text = "Service dégradé"; }
-  sys.className = `sys ${cls}`;
-  $("span", sys).textContent = text;
-  $(".dot-ok", gear).className = `dot-ok ${cls}`;
+  if (sys) {
+    sys.className = `sys ${cls}`;
+    $("span", sys).textContent = text;
+  }
+  const dot = $(".dot-ok", gear);
+  if (dot) dot.className = `dot-ok ${cls}`;
   $("#mode-note").textContent = LIVE_API
     ? "Les décisions du staff sont envoyées au backend."
     : "Interface sur données simulées. Ajoutez ?api à l'adresse pour envoyer les décisions au backend.";
