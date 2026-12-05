@@ -21,6 +21,8 @@ def get_client() -> Client:
         password=os.getenv("CLICKHOUSE_PASSWORD", ""),
         database=os.getenv("CLICKHOUSE_DATABASE", "default"),
         secure=os.getenv("CLICKHOUSE_SECURE", "true").lower() == "true",
+        # Concurrent requests share this client and use no session state.
+        autogenerate_session_id=False,
     )
 
 

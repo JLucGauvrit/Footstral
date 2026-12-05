@@ -10,7 +10,7 @@ from math import isfinite
 from statistics import mean, median
 from zipfile import ZipFile
 
-import pyarrow.parquet as pq
+from . import db
 
 
 PLAYER = "TeamA-2d44f941-2f24-4fc2-afa8-611a091f2e93"
@@ -34,16 +34,25 @@ class Window:
     gps_high_s: int | None
 
 
-def read_seconds(path, player, cutoff):
+def read_seconds(player, cutoff):
     # The export repeats 10 Hz readings alongside 100 Hz accelerometer samples.
-    filters = [("player_name", "=", player), ("time", "<", cutoff.time().isoformat())]
-    raw = pq.read_table(
-        path,
-        columns=["time", "heart_rate", "speed"],
-        filters=filters,
-    ).sort_by("time")
+    raw = db.query(
+        """
+        SELECT time, heart_rate, speed
+        FROM soccermon_samples
+        WHERE session_date = {session_date:Date}
+          AND player_name = {player_name:String}
+          AND time < {sensor_time:String}
+        ORDER BY time
+        """,
+        {
+            "session_date": cutoff.date(),
+            "player_name": player,
+            "sensor_time": cutoff.time().isoformat(),
+        },
+    )
     samples = defaultdict(list)
-    for clock, repeats in groupby(raw.to_pylist(), key=lambda row: row["time"]):
+    for clock, repeats in groupby(raw, key=lambda row: row["time"]):
         readings = list(repeats)
         heart_rates = [row["heart_rate"] for row in readings if row["heart_rate"] and row["heart_rate"] > 0]
         speeds = [
@@ -57,7 +66,7 @@ def read_seconds(path, player, cutoff):
         at = datetime.fromisoformat(f"{cutoff.date()}T{clock}")
         seconds[at] = tuple(mean(values) if len(values) == 10 and None not in values else None
                             for values in zip(*readings))
-    return seconds, raw.num_rows
+    return seconds, len(raw)
 
 
 def windows(seconds, cutoff, step):
@@ -188,14 +197,14 @@ def subjective_history(path, player, cutoff):
     }
 
 
-def prepare_replay(raw, player, cutoff, step, horizon, subjective=None):
-    if cutoff.tzinfo is not None or cutoff.microsecond or cutoff.date().isoformat() not in raw.stem:
-        raise ValueError("Utiliser la date du fichier brut et l'horloge capteur à la seconde, sans fuseau.")
+def prepare_replay(player, cutoff, step, horizon, subjective=None):
+    if cutoff.tzinfo is not None or cutoff.microsecond:
+        raise ValueError("Utiliser l'horloge capteur à la seconde, sans fuseau.")
     if step <= 0 or horizon <= 0 or horizon % step:
         raise ValueError("L'horizon doit être un multiple positif du pas.")
     if (cutoff + timedelta(seconds=horizon)).date() != cutoff.date():
         raise ValueError("Le replay doit rester dans la date de l'extrait capteur.")
-    seconds, raw_rows = read_seconds(raw, player, cutoff)
+    seconds, raw_rows = read_seconds(player, cutoff)
     if not seconds or cutoff - min(seconds) < timedelta(seconds=step):
         raise ValueError("Aucune fenêtre de temps écoulé pour cette joueuse à cet instant.")
     known = windows(seconds, cutoff, step)
@@ -204,7 +213,7 @@ def prepare_replay(raw, player, cutoff, step, horizon, subjective=None):
     evidence = {
         "player_id": player,
         "clock": "sensor",
-        "raw_source": str(raw),
+        "raw_source": "clickhouse:soccermon_samples",
         "raw_rows_before_cutoff": raw_rows,
         "step_s": step,
         "horizon_s": horizon,

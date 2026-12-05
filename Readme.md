@@ -84,20 +84,19 @@ docker compose up -d --build
 
 ## Running the forecasting API locally
 
-Forecasting runs without any external service. Mistral and Langfuse keys are optional. When they are set, Mistral Large writes the coaching advice and Langfuse traces it. Locally, data is stored in an **embedded ClickHouse** instance under `.tmp/codex/replay-api/clickhouse`.
+SoccerMon reads raw measurements from `soccermon_samples` in the configured ClickHouse database, both locally and in production. The table stores `session_date`, `player_name`, `time`, `heart_rate` and `speed`. Import the raw session with its sensor times and repeated readings intact. The replay stores its forecasts and decisions in an **embedded ClickHouse** instance under `.tmp/codex/replay-api/clickhouse` by default. Mistral and Langfuse keys are optional.
 
-From the repository root, point `FOOTSTRAL_SENSOR_FILE` at the raw SoccerMon parquet file for the July 11, 2020 session:
+Set the `CLICKHOUSE_*` connection variables in `.env`, then run this command from the repository root.
 
 ```bash
-FOOTSTRAL_SENSOR_FILE="$PWD/../SoccerMon_TeamA_2020-07-11.parquet" \
 FOOTSTRAL_FRONTEND_ORIGIN=http://localhost:8080 \
 uv run --no-project --python 3.13 --with-requirements backend/requirements-replay.txt \
-  uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000
+  uvicorn app.main:app --app-dir backend --env-file .env --host 127.0.0.1 --port 8000
 ```
 
 | Variable | Purpose |
 |---|---|
-| `FOOTSTRAL_SENSOR_FILE` | Path to the SoccerMon sensor parquet file |
+| `CLICKHOUSE_DATABASE` | Database containing `soccermon_samples` (defaults to `default`) |
 | `FOOTSTRAL_FRONTEND_ORIGIN` | Exact origin of the frontend, allowed through CORS when the frontend and the API run on different origins |
 | `FOOTSTRAL_REPLAY_DB` | Directory of the embedded ClickHouse database |
 | `FOOTSTRAL_SUBJECTIVE_ZIP` | SoccerMon subjective-data archive |

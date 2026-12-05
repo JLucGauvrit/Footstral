@@ -7,6 +7,7 @@ from pathlib import Path
 from threading import Lock
 from typing import Literal
 
+from clickhouse_connect.driver.exceptions import ClickHouseError
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field
 
@@ -37,9 +38,6 @@ class MetricaForecastRequest(MetricaHistoryRequest):
 
 @router.post("/forecast")
 def replay_forecast(request: ForecastRequest, response: Response):
-    sensor_file = os.getenv("FOOTSTRAL_SENSOR_FILE")
-    if not sensor_file:
-        raise HTTPException(503, "FOOTSTRAL_SENSOR_FILE doit pointer vers le parquet SoccerMon.")
     try:
         from chdb.session import Session
 
@@ -54,12 +52,14 @@ def replay_forecast(request: ForecastRequest, response: Response):
     player_id = PLAYER if request.player_id is None else request.player_id
     subjective_setting = os.getenv("FOOTSTRAL_SUBJECTIVE_ZIP")
     subjective = Path(subjective_setting) if subjective_setting else None
-    raw = Path(sensor_file)
     database = Path(os.getenv("FOOTSTRAL_REPLAY_DB", repository / ".tmp/codex/replay-api/clickhouse"))
     try:
-        _, known, evidence = prepare_replay(raw, player_id, cutoff, STEP_S, HORIZON_S, subjective)
+        _, known, evidence = prepare_replay(player_id, cutoff, STEP_S, HORIZON_S, subjective)
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
+    except (ClickHouseError, RuntimeError) as error:
+        logger.exception("Lecture de la table SoccerMon impossible")
+        raise HTTPException(503, "Données SoccerMon indisponibles. Vérifier ClickHouse et la table soccermon_samples.") from error
     except OSError as error:
         logger.exception("Lecture des données SoccerMon impossible")
         raise HTTPException(503, "Données SoccerMon indisponibles.") from error
