@@ -78,7 +78,11 @@ async function call(url, options = {}, timeoutMs = 20000) {
 const json = (body) => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
 /** Lance les agents Load Guard ; le plan revient en attente de décision humaine. */
-export const runLoadGuard = (question) => call("/api/loadguard/run", json({ question }), 5 * 60 * 1000);
+export const runLoadGuard = (question, { force = false } = {}) =>
+  call("/api/loadguard/run", json({ question, force }), 5 * 60 * 1000);
+
+/** Dernier plan en cache côté serveur, pour charger instantanément en présentation. */
+export const getLatestLoadGuard = () => call("/api/loadguard/latest");
 
 /** État à jour d'un plan (pending, approved, rejected). */
 export const getPlan = (id) => call(`/api/plans/${encodeURIComponent(id)}`);

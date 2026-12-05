@@ -1,11 +1,13 @@
+import copy
+import json
+import os
 from contextlib import asynccontextmanager
+from datetime import date
+from pathlib import Path
 from typing import Optional
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
-
-import os
-from datetime import date
 
 from . import db, observability
 from .agent import chain
@@ -82,19 +84,84 @@ class LoadGuardRequest(BaseModel):
     club_id: int = 931  # Fulham
     club_name: str = "Fulham"
     cutoff: date = date(2026, 5, 24)  # the simulated "now": only earlier matches are known
+    force: bool = False
+
+
+_LG_CACHE_PATH = Path(os.getenv("LOADGUARD_CACHE_PATH", "/tmp/footstral_loadguard_cache.json"))
+
+
+def _load_lg_cache() -> tuple[dict[str, dict], str | None]:
+    try:
+        raw = json.loads(_LG_CACHE_PATH.read_text(encoding="utf-8"))
+        entries = raw.get("entries") if isinstance(raw, dict) else None
+        latest = raw.get("latest") if isinstance(raw, dict) else None
+        if isinstance(entries, dict):
+            return entries, latest if isinstance(latest, str) else None
+    except Exception:  # noqa: BLE001
+        pass
+    return {}, None
+
+
+_lg_cache, _lg_latest_key = _load_lg_cache()
+
+
+def _save_lg_cache() -> None:
+    try:
+        _LG_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        _LG_CACHE_PATH.write_text(
+            json.dumps({"latest": _lg_latest_key, "entries": _lg_cache}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _lg_key(req: LoadGuardRequest) -> str:
+    return f"{req.club_id}:{req.cutoff}:{req.question.strip().lower()}"
+
+
+def _cached_run(entry: dict, fresh_plan: bool = True) -> dict:
+    out = copy.deepcopy(entry)
+    if fresh_plan or plan_store.get(out.get("plan_id", "")) is None:
+        record = plan_store.create(out["plan"])
+        out["plan_id"] = record["id"]
+        out["state"] = record["state"]
+    else:
+        record = plan_store.get(out["plan_id"])
+        out["state"] = record["state"]
+    out["cached"] = True
+    return out
 
 
 @app.post("/api/loadguard/run")
 def loadguard_run(req: LoadGuardRequest):
-    """Run the Load Guard agents and save the proposed plan as `pending` for a human."""
+    """Run the Load Guard agents (or return cached response) and save the plan as `pending`."""
+    global _lg_latest_key
+    key = _lg_key(req)
+    if not req.force and key in _lg_cache:
+        _lg_latest_key = key
+        return _cached_run(_lg_cache[key], fresh_plan=True)
+
     from . import pipeline  # imported here so the API starts even where Timestral is not installed
 
     try:
-        return pipeline.run(req.question, req.club_id, req.cutoff, plan_store, club_name=req.club_name)
+        res = pipeline.run(req.question, req.club_id, req.cutoff, plan_store, club_name=req.club_name)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     except pipeline.LLMError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
+    _lg_cache[key] = copy.deepcopy(res)
+    _lg_latest_key = key
+    _save_lg_cache()
+    return res
+
+
+@app.get("/api/loadguard/latest")
+def loadguard_latest():
+    """Return the most recent cached Load Guard result if available, so presentations load instantly."""
+    if not _lg_latest_key or _lg_latest_key not in _lg_cache:
+        return {"available": False}
+    return {"available": True, "result": _cached_run(_lg_cache[_lg_latest_key], fresh_plan=False)}
 
 
 @app.get("/api/backtest")

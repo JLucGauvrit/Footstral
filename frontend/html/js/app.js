@@ -2,7 +2,7 @@ import * as M from "./mock.js";
 import { seriesChart, sparkline, bindChartHover } from "./charts.js";
 import { pitchSVG, lineupSVG } from "./pitch.js";
 import { avatar } from "./avatar.js";
-import { sendFeedback, checkServices, LIVE_API, runLoadGuard, getPlan, decidePlan, getBacktest } from "./api.js";
+import { sendFeedback, checkServices, LIVE_API, runLoadGuard, getLatestLoadGuard, getPlan, decidePlan, getBacktest } from "./api.js";
 import * as LG from "./loadguard.js";
 import { loadMatch, realMatch } from "./match.js";
 
@@ -619,14 +619,13 @@ function mountPrematch() {
             <div class="lg-ask">
               <input id="lg-question" type="text" maxlength="300" value="${esc(LG.DEFAULT_QUESTION)}" autocomplete="off">
               <button class="btn ghost" id="lg-run" type="submit">Calculer le plan</button>
+              <button class="btn ghost lg-force" id="lg-force" type="button" data-act="lg-force" title="Ignorer le cache et relancer une analyse complète" hidden>↻</button>
             </div>
           </form>
           <div id="lg-status" aria-live="polite"></div>
           <p id="lg-elapsed" class="lg-elapsed" aria-hidden="true" hidden></p>
           <div id="lg-result"></div>
           <div id="lg-decide" class="lg-decide" hidden>
-            <label for="lg-comment">Note du staff (facultatif)</label>
-            <input id="lg-comment" type="text" maxlength="300" autocomplete="off">
             <div class="board-actions">
               <button class="btn go" data-act="lg-approve">Approuver le plan</button>
               <button class="btn ghost" data-act="lg-reject">Rejeter</button>
@@ -718,8 +717,8 @@ function syncPlanState(res, id) {
   const { lg } = LG;
   if (lg.run?.plan_id !== id) return;
   if (res.status === 404) {
-    Object.assign(lg, { run: null, state: null, status: "idle", decisionError: "" });
-    toast("Le plan précédent n'existe plus sur le serveur. Relancez l'agent.");
+    // Le serveur a redémarré : on garde le plan en cache local pour la présentation sans l'effacer.
+    return;
   } else if (res.ok && res.data.state && res.data.state !== lg.state) {
     lg.state = res.data.state;
     if (lg.state === "approved") applyApproved(true);
@@ -735,14 +734,19 @@ function renderLG() {
   const running = lg.status === "running";
   const run = $("#lg-run");
   run.disabled = running;
-  run.textContent = running ? "Calcul en cours…" : hasPlan() ? "Recalculer le plan" : "Calculer le plan";
+  run.textContent = running ? "Calcul en cours…" : hasPlan() ? "Afficher le plan" : "Calculer le plan";
+  const forceBtn = $("#lg-force");
+  if (forceBtn) {
+    forceBtn.hidden = !hasPlan();
+    forceBtn.disabled = running;
+  }
   $("#lg-question").disabled = running;
   setHTML(status, LG.statusHTML());
   renderLGClock();
   keepFocus(() => setHTML($("#lg-result"), LG.resultHTML()));
   const decide = $("#lg-decide");
   decide.hidden = !(hasPlan() && lg.state === "pending" && !running);
-  decide.querySelectorAll("button, input").forEach((b) => { b.disabled = lg.deciding; });
+  decide.querySelectorAll("button").forEach((b) => { b.disabled = lg.deciding; });
 }
 
 // Le temps écoulé reste hors de la zone annoncée aux lecteurs d'écran : il change chaque seconde.
@@ -753,23 +757,30 @@ function renderLGClock() {
   el.textContent = el.hidden ? "" : LG.elapsedText();
 }
 
-async function runAgent() {
+async function runAgent(force = false) {
   const { lg } = LG;
   if (lg.status === "running") return;
   const question = $("#lg-question")?.value.trim() || LG.DEFAULT_QUESTION;
+  if (!force) {
+    const hit = LG.cachedFor(question);
+    if (hit) {
+      Object.assign(lg, { status: "done", run: hit.run, state: hit.state || "pending", error: "", decisionError: "" });
+      state.xiView = "agent";
+      refresh(true);
+      return;
+    }
+  }
   Object.assign(lg, { status: "running", startedAt: performance.now(), error: "", decisionError: "" });
   clearInterval(lgTimer);
   lgTimer = setInterval(renderLGClock, 1000);
   refresh(true);
-  const res = await runLoadGuard(question);
+  const res = await runLoadGuard(question, { force });
   clearInterval(lgTimer);
   if (res.ok && res.data && res.data.plan_id && res.data.plan && Array.isArray(res.data.plan.lineup)) {
     Object.assign(lg, { status: "done", run: res.data, state: res.data.state || "pending" });
     LG.save();
     state.xiView = "agent";
-    const comment = $("#lg-comment");
-    if (comment) comment.value = "";
-    toast("Plan de l'agent prêt : il attend votre décision.");
+    toast(res.data.cached ? "Plan restauré depuis le cache." : "Plan prêt : il attend votre validation.");
   } else {
     Object.assign(lg, { status: lg.run ? "done" : "error", error: res.error || "réponse inattendue du serveur" });
     if (lg.run) toast(`Nouveau run impossible (${lg.error}). Le plan précédent reste affiché.`);
@@ -784,13 +795,11 @@ async function decideAgent(action) {
   lg.decisionError = "";
   renderLG();
   const id = lg.run.plan_id;
-  const res = await decidePlan(id, action, $("#lg-comment")?.value.trim() || "");
+  const res = await decidePlan(id, action, "");
   lg.deciding = false;
   if (lg.run?.plan_id !== id) { refresh(true); return; }   // un autre plan est arrivé entre-temps
   if (res.ok) {
     lg.state = res.data.state || (action === "approve" ? "approved" : "rejected");
-    const comment = $("#lg-comment");
-    if (comment) comment.value = "";
     if (lg.state === "approved") applyApproved(true);
     else toast("Plan rejeté : rien n'est appliqué.");
   } else if (res.status === 409) {
@@ -949,6 +958,7 @@ document.addEventListener("click", (e) => {
       if (r) { decideLockUntil = performance.now() + LOCK_MS; decide(r, a); }
     } else if (a === "why") { const r = findReco(out); if (r) openWhy(r); }
     else if (a === "pin") { state.pinned = Number(out); refresh(true); }
+    else if (a === "lg-force") { runAgent(true); }
     else if (a === "lg-approve" || a === "lg-reject") {
       if (e.detail > 1 || performance.now() < decideLockUntil) return;
       decideLockUntil = performance.now() + LOCK_MS;
@@ -1155,6 +1165,16 @@ if (LG.lg.run) {
   if (LG.lg.state === "approved") applyApproved(false);
   const id = LG.lg.run.plan_id;
   getPlan(id).then((r) => syncPlanState(r, id));
+} else {
+  getLatestLoadGuard().then((r) => {
+    if (r.ok && r.data?.available && r.data.result && !LG.lg.run) {
+      Object.assign(LG.lg, { status: "done", run: r.data.result, state: r.data.result.state || "pending" });
+      LG.save();
+      state.xiView = "agent";
+      if (LG.lg.state === "approved") applyApproved(false);
+      refresh(true);
+    }
+  });
 }
 $("#seek").max = M.MATCH_MINUTES * 60;
 window.addEventListener("hashchange", mount);

@@ -2477,8 +2477,7 @@ body[data-view="prematch"] .toasts {
   border-color: var(--line);
 }
 
-.lg-form label,
-.lg-decide label {
+.lg-form label {
   display: block;
   margin-bottom: 5px;
   color: var(--muted);
@@ -2490,8 +2489,16 @@ body[data-view="prematch"] .toasts {
   gap: 8px;
 }
 
-.lg-ask input,
-.lg-decide input {
+.lg-force {
+  padding: 0 11px;
+  font: 600 15px/1 var(--f-mono);
+}
+
+.lg-force[hidden] {
+  display: none;
+}
+
+.lg-ask input {
   flex: 1;
   min-width: 0;
   padding: 8px 10px;
@@ -2502,13 +2509,7 @@ body[data-view="prematch"] .toasts {
   border-radius: 4px;
 }
 
-.lg-decide input {
-  width: 100%;
-  margin-bottom: 10px;
-}
-
-.lg-ask input:focus-visible,
-.lg-decide input:focus-visible {
+.lg-ask input:focus-visible {
   outline: 2px solid var(--amber);
   outline-offset: 1px;
 }
@@ -2579,7 +2580,6 @@ input:disabled {
   display: grid;
   gap: 10px;
   padding: 10px 12px;
-  background: var(--panel-2);
   border: 1px solid var(--line);
   border-radius: 4px;
 }

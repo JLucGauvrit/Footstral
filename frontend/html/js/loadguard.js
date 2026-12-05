@@ -6,6 +6,7 @@ import { avatar } from "./avatar.js";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const num = (v, d = 2) => (v == null || Number.isNaN(Number(v)) ? "n/d" : Number(v).toFixed(d).replace(".", ","));
 const STORE = "footstral.loadguard";
+const CACHE_STORE = "footstral.loadguard.cache";
 
 export const DEFAULT_QUESTION = "Composition pour le prochain match ?";
 export const ROLE = { start: "Titulaires", sub: "Entrent en cours de match (30 min max)", rest: "Au repos" };
@@ -20,17 +21,37 @@ export const lg = { status: "idle", startedAt: 0, run: null, state: null, error:
 
 export function restore() {
   try {
-    const saved = JSON.parse(sessionStorage.getItem(STORE) || "null");
+    const raw = localStorage.getItem(STORE) || sessionStorage.getItem(STORE);
+    const saved = JSON.parse(raw || "null");
     if (saved && saved.run && saved.run.plan_id && Array.isArray(saved.run.plan?.lineup)) {
       Object.assign(lg, { status: "done", run: saved.run, state: saved.state || "pending" });
     }
   } catch { /* stockage indisponible : on repart de zéro */ }
 }
 
+const cacheKey = (q) => norm(q || DEFAULT_QUESTION);
+
+export function cachedFor(question) {
+  try {
+    const map = JSON.parse(localStorage.getItem(CACHE_STORE) || "{}");
+    const hit = map && map[cacheKey(question)];
+    return hit && hit.run && hit.run.plan_id && Array.isArray(hit.run.plan?.lineup) ? hit : null;
+  } catch {
+    return null;
+  }
+}
+
 export function save() {
   try {
-    if (lg.run) sessionStorage.setItem(STORE, JSON.stringify({ run: lg.run, state: lg.state }));
-    else sessionStorage.removeItem(STORE);
+    if (lg.run) {
+      const payload = { run: lg.run, state: lg.state };
+      localStorage.setItem(STORE, JSON.stringify(payload));
+      const map = JSON.parse(localStorage.getItem(CACHE_STORE) || "{}");
+      map[cacheKey(lg.run.plan?.question)] = payload;
+      localStorage.setItem(CACHE_STORE, JSON.stringify(map));
+    } else {
+      localStorage.removeItem(STORE);
+    }
   } catch { /* navigation privée */ }
 }
 
