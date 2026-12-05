@@ -2,15 +2,15 @@ import { forecastSoccerMon, timestralCheckpoint } from "./api.js";
 import { bindChartHover, seriesChart } from "./charts.js";
 
 const DATE = "2020-07-11";
-const format = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 1 });
+const format = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 1 });
 let sensorTime = "12:32:30";
 
 export function mountSoccerMonCardio(panel) {
   panel.innerHTML = `
-    <p class="meta">SoccerMon · Équipe A (Norvège) · 11 juillet 2020. L’heure de match reste à aligner sur le capteur.</p>
+    <p class="meta">SoccerMon · Team A (Norway) · 11 July 2020. The match clock still has to be aligned with the sensor.</p>
     <form class="cardio-controls">
-      <label>Heure capteur <input name="sensor_time" type="time" step="1" required></label>
-      <button class="btn ghost" type="submit">Calculer</button>
+      <label>Sensor time <input name="sensor_time" type="time" step="1" required></label>
+      <button class="btn ghost" type="submit">Compute</button>
     </form>
     <p class="meta" role="status"></p>
     <div class="chart-box"></div>
@@ -39,16 +39,16 @@ export function mountSoccerMonCardio(panel) {
       width: 640, height: 250, xMin: history[0].x, xMax: result.horizon_s, yMin, yMax,
       history: observed, forecast, nowX: 0, nowLabel: cutoff, unit: " bpm",
       xTicks: [-480, -240, 0, 120, 300], yTicks: [yMin, (yMin + yMax) / 2, yMax],
-      xFmt: (x) => `${x > 0 ? "+" : ""}${x / 60} min`, label: "Fréquence cardiaque SoccerMon mesurée et prévue à cinq minutes",
+      xFmt: (x) => `${x > 0 ? "+" : ""}${x / 60} min`, label: "SoccerMon heart rate, measured and forecast five minutes ahead",
     };
     clearChart();
     chart.insertAdjacentHTML("afterbegin", seriesChart(options));
     bindChartHover(chart, options);
-    status.textContent = `Joueuse SoccerMon · Timestral-${result.checkpoint} à ${cutoff}`;
+    status.textContent = `SoccerMon player · Timestral-${result.checkpoint} at ${cutoff}`;
     const last = forecast.at(-1);
     const measured = result.window.hr_bpm;
-    const signal = measured === null ? "FC indisponible sur la dernière tranche." : `FC mesurée sur la dernière tranche ${format.format(measured)} bpm.`;
-    summary.textContent = `${signal} À +5 min, ${format.format(last.q50)} bpm (q10–q90 ${format.format(last.q10)}–${format.format(last.q90)}).`;
+    const signal = measured === null ? "HR unavailable for the last window." : `HR measured over the last window: ${format.format(measured)} bpm.`;
+    summary.textContent = `${signal} At +5 min, ${format.format(last.q50)} bpm (q10–q90 ${format.format(last.q10)}–${format.format(last.q90)}).`;
   }
 
   async function predict() {
@@ -58,7 +58,7 @@ export function mountSoccerMonCardio(panel) {
     const input = form.elements.sensor_time.value;
     sensorTime = input.length === 5 ? `${input}:00` : input;
     clearChart();
-    status.textContent = `Calcul Timestral-${timestralCheckpoint} pour ${sensorTime}…`;
+    status.textContent = `Computing Timestral-${timestralCheckpoint} for ${sensorTime}…`;
     try {
       const result = await forecastSoccerMon(`${DATE}T${sensorTime}`, request.signal);
       if (panel.isConnected && active === request) render(result);

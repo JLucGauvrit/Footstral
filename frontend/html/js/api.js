@@ -1,6 +1,6 @@
-// Accès au backend. Tant que les routes de frontend/API.md n'existent pas,
-// l'interface tourne sur les données de démo (js/mock.js).
-// Ajouter ?api à l'URL pour envoyer les décisions du coach au backend.
+// Backend access. As long as the frontend/API.md routes do not exist,
+// the interface runs on demo data (js/mock.js).
+// Add ?api to the URL to send the coach's decisions to the backend.
 
 const params = new URLSearchParams(location.search);
 export const LIVE_API = params.has("api");
@@ -21,7 +21,7 @@ async function postReplay(path, body, signal) {
     signal,
   };
   const response = await fetch(path, options);
-  // Le serveur statique Python renvoie 501 quand il ne peut pas relayer le POST.
+  // The Python static server returns 501 when it cannot forward the POST.
   if (API_BASE && response.status === 501) return fetch(API_BASE + path, options);
   return response;
 }
@@ -33,7 +33,7 @@ export async function forecastSoccerMon(sensorAsOf, signal) {
   return result;
 }
 
-/** Décision du coach sur une recommandation : devient un score Langfuse côté backend. */
+/** Coach's decision on a recommendation: becomes a Langfuse score on the backend. */
 export async function sendFeedback(reco, decision) {
   if (!LIVE_API) return { ok: true, demo: true };
   try {
@@ -48,7 +48,7 @@ export async function sendFeedback(reco, decision) {
   }
 }
 
-/** Décision du staff sur la composition proposée avant le match (score Langfuse côté backend). */
+/** Staff decision on the lineup proposed before the match (Langfuse score on the backend). */
 export async function sendLineupFeedback(proposal, decision) {
   if (!LIVE_API) return { ok: true, demo: true };
   try {
@@ -64,17 +64,17 @@ export async function sendLineupFeedback(proposal, decision) {
 }
 
 /**
- * Prévision Timestral de la distance (m par tranche de 30 s) pour un poste du match Metrica,
- * à partir du suivi observé jusqu'à `asOfS` secondes de jeu. Lève une erreur avec le message du backend.
+ * Timestral forecast of the distance (m per 30 s window) for a position of the Metrica match,
+ * from the tracking observed up to `asOfS` seconds of play. Throws an error with the backend message.
  */
 export async function fetchDistanceForecast(slot, asOfS, checkpoint = timestralCheckpoint) {
   const r = await postReplay("/api/replay/metrica/forecast", { slot, as_of_s: asOfS, checkpoint });
   const body = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(typeof body.detail === "string" ? body.detail : `Erreur ${r.status}`);
+  if (!r.ok) throw new Error(typeof body.detail === "string" ? body.detail : `Error ${r.status}`);
   return body;
 }
 
-/** État des services, pour les voyants du bandeau. */
+/** Service status, for the indicator lights in the top bar. */
 export async function checkServices() {
   const checks = [
     { key: "backend", label: "API", url: "/api/health" },
@@ -92,7 +92,7 @@ export async function checkServices() {
 }
 
 // ---------------------------------------------------------------- Load Guard (CONTRACT.md)
-// Un run d'agents dure 1 à 2 minutes : pas de délai court ici.
+// An agent run takes 1 to 2 minutes: no short timeout here.
 
 async function call(url, options = {}, timeoutMs = 20000) {
   const ctrl = new AbortController();
@@ -101,14 +101,14 @@ async function call(url, options = {}, timeoutMs = 20000) {
     const r = await fetch(url, { ...options, signal: ctrl.signal, cache: "no-store" });
     const raw = await r.text();
     let data = null;
-    try { data = raw ? JSON.parse(raw) : null; } catch { /* réponse non JSON (page d'erreur du proxy) */ }
+    try { data = raw ? JSON.parse(raw) : null; } catch { /* non-JSON response (proxy error page) */ }
     if (r.ok && data) return { ok: true, status: r.status, data };
     const detail = data && typeof data.detail === "string" ? data.detail : "";
-    const fallback = r.status === 404 && !data ? "API introuvable : le backend n'est pas démarré" : `réponse ${r.status} du serveur`;
+    const fallback = r.status === 404 && !data ? "API not found: the backend is not running" : `server responded ${r.status}`;
     return { ok: false, status: r.status, error: detail || fallback };
   } catch (err) {
     const timeout = err && err.name === "AbortError";
-    return { ok: false, status: 0, error: timeout ? "l'agent n'a pas répondu à temps" : "serveur injoignable" };
+    return { ok: false, status: 0, error: timeout ? "the agent did not respond in time" : "server unreachable" };
   } finally {
     clearTimeout(timer);
   }
@@ -116,15 +116,15 @@ async function call(url, options = {}, timeoutMs = 20000) {
 
 const json = (body) => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
-/** Lance les agents Load Guard ; le plan revient en attente de décision humaine. */
+/** Starts the Load Guard agents; the plan comes back awaiting a human decision. */
 export const runLoadGuard = (question) => call("/api/loadguard/run", json({ question }), 5 * 60 * 1000);
 
-/** État à jour d'un plan (pending, approved, rejected). */
+/** Up-to-date state of a plan (pending, approved, rejected). */
 export const getPlan = (id) => call(`/api/plans/${encodeURIComponent(id)}`);
 
-/** Décision du staff, définitive : une 2e décision renvoie 409. */
+/** Staff decision, final: a 2nd decision returns 409. */
 export const decidePlan = (id, action, comment = "") =>
   call(`/api/plans/${encodeURIComponent(id)}/${action}`, json({ decided_by: "staff", comment }));
 
-/** Dernier backtest Timestral sur la saison 2025/26. */
+/** Latest Timestral backtest on the 2025/26 season. */
 export const getBacktest = () => call("/api/backtest");

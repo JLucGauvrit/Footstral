@@ -12,43 +12,43 @@ import { mountSoccerMonCardio } from "./cardio.js";
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-const pct = (v) => `${Math.round(v)} %`;
+const pct = (v) => `${Math.round(v)}%`;
 const STATUS = {
   ok: { label: "OK", cls: "ok" },
-  watch: { label: "À surveiller", cls: "watch" },
-  out: { label: "À sortir", cls: "out" },
+  watch: { label: "Watch", cls: "watch" },
+  out: { label: "Take off", cls: "out" },
 };
 const SNOOZE_MIN = 5;
-const LOCK_MS = 600;       // délai anti double-clic après une décision
+const LOCK_MS = 600;       // anti double-click delay after a decision
 
-// Ne réécrit le HTML que s'il a changé : les éléments sous le pointeur survivent.
+// Only rewrites the HTML when it changed: elements under the pointer survive.
 function setHTML(el, html) {
   if (el && el._html !== html) { el.innerHTML = html; el._html = html; }
 }
-let pointerHeld = false;   // pas de rafraîchissement de la vue pendant un clic
-let seeking = false;       // l'utilisateur tient le curseur de lecture
+let pointerHeld = false;   // no view refresh during a click
+let seeking = false;       // the user is holding the replay slider
 let decideLockUntil = 0;
 
 const state = {
-  clock: 50 * 60,          // secondes de match ; la démo démarre à la 50e
+  clock: 50 * 60,          // match seconds; the demo starts at the 50th minute
   playing: false,
   speed: 10,
   subs: [],                // { out, in, minute }
-  snoozed: new Map(),      // n° -> { from, until } : fenêtre où l'alerte est ignorée
-  pinned: null,            // n° du joueur affiché sur la carte de changement
-  hoverN: null,            // joueur survolé sur le terrain
+  snoozed: new Map(),      // no. -> { from, until }: window during which the alert is ignored
+  pinned: null,            // no. of the player shown on the substitution card
+  hoverN: null,            // player hovered on the pitch
   decisions: [],           // { minute, out, in, decision }
   starred: new Set([32]),
   announced: new Set(),
   route: { view: "match" },
-  xiView: "current",       // composition affichée avant match : agent ou actuelle
+  xiView: "current",       // lineup shown before the match: agent or current
   liveTab: "reserve",
   squadSort: { key: "forme", dir: 1 },
   minute: -1,
   snap: null,
 };
 
-// ---------------------------------------------------------------- calcul
+// ---------------------------------------------------------------- computation
 function snapshot(minute) {
   const lineup = M.lineupAt(minute, state.subs);
   const states = lineup.map((e) => M.playerState(e, minute));
@@ -57,14 +57,14 @@ function snapshot(minute) {
 }
 const minuteNow = () => Math.min(M.MATCH_MINUTES, Math.floor(state.clock / 60));
 
-// À la seconde près : le score change quand le ballon entre dans le but sur le terrain.
+// To the second: the score changes when the ball enters the goal on the pitch.
 function score(seconds) {
   const s = { home: 0, away: 0 };
   M.GOALS.filter((g) => (g.time ?? g.minute * 60) <= seconds).forEach((g) => { s[g.side] += 1; });
   return s;
 }
 
-// ---------------------------------------------------------------- bandeau
+// ---------------------------------------------------------------- top bar
 function renderTop() {
   const m = state.snap.minute;
   const sc = score(state.clock);
@@ -73,7 +73,7 @@ function renderTop() {
     <span class="team-wrap"><img class="club-crest" src="img/fulham.svg" alt="" width="17" height="22"><span class="team">${M.TEAMS.home.short}</span></span>
     <span class="score-vs">VS</span>
     <span class="team-wrap"><span class="team team-away">${M.TEAMS.away.short}</span><img class="club-crest away" src="img/tottenham.svg" alt="" width="14" height="22"></span>
-    <span class="minute prematch-tag">Avant-match</span>` : `
+    <span class="minute prematch-tag">Pre-match</span>` : `
     <span class="team-wrap"><img class="club-crest" src="img/fulham.svg" alt="" width="17" height="22"><span class="team">${M.TEAMS.home.short}</span></span>
     <span class="goals">${sc.home}<i>:</i>${sc.away}</span>
     <span class="team-wrap"><span class="team team-away">${M.TEAMS.away.short}</span><img class="club-crest away" src="img/tottenham.svg" alt="" width="14" height="22"></span>
@@ -81,13 +81,13 @@ function renderTop() {
   const alerts = state.snap.recos.length;
   const bell = $("#bell");
   if (!bell) return;
-  bell.setAttribute("aria-label", alerts ? `${alerts} alerte${alerts > 1 ? "s" : ""} de changement` : "Aucune alerte");
+  bell.setAttribute("aria-label", alerts ? `${alerts} substitution alert${alerts > 1 ? "s" : ""}` : "No alerts");
   const badge = $(".badge", bell);
   badge.hidden = !alerts;
   badge.textContent = alerts ? String(alerts) : "";
 }
 
-// ---------------------------------------------------------------- lecture et timeline
+// ---------------------------------------------------------------- replay and timeline
 function renderClock() {
   const total = Math.floor(state.clock);
   const mm = String(Math.floor(total / 60)).padStart(2, "0");
@@ -101,49 +101,49 @@ function renderClock() {
 
 function renderReplayControls() {
   const btn = $("#play");
-  btn.textContent = state.playing ? "Pause" : "Lecture";
+  btn.textContent = state.playing ? "Pause" : "Play";
   btn.setAttribute("aria-pressed", String(state.playing));
   document.querySelectorAll("[data-speed]").forEach((b) => {
     b.setAttribute("aria-pressed", String(Number(b.dataset.speed) === state.speed));
   });
 }
 
-// Événements posés sur la timeline : buts, premières alertes, changements, alertes ignorées.
+// Events placed on the timeline: goals, first alerts, substitutions, snoozed alerts.
 let marksKey = "";
 function renderMarks() {
   const key = JSON.stringify([state.subs, state.decisions.length, M.startingXI()]);
   if (key === marksKey) return;
   marksKey = key;
   const ev = [];
-  M.GOALS.forEach((g) => ev.push({ m: g.minute, cls: g.side === "home" ? "goal" : "goal-away", label: `But ${M.TEAMS[g.side].short}, ${g.minute}e` }));
+  M.GOALS.forEach((g) => ev.push({ m: g.minute, cls: g.side === "home" ? "goal" : "goal-away", label: `${M.TEAMS[g.side].short} goal, ${g.minute}'` }));
   const seen = new Set();
   for (let m = 0; m <= M.MATCH_MINUTES; m++) {
     for (const e of M.lineupAt(m, state.subs)) {
       if (e.player.pos === "GB" || seen.has(e.player.n)) continue;
       if (M.playerState(e, m).status === "out") {
         seen.add(e.player.n);
-        ev.push({ m, cls: "alert", label: `Alerte n°${e.player.n}, ${m}e` });
+        ev.push({ m, cls: "alert", label: `Alert #${e.player.n}, ${m}'` });
       }
     }
   }
-  state.subs.forEach((s) => ev.push({ m: s.minute, cls: "sub", label: `Changement n°${s.out} ⇄ n°${s.in}, ${s.minute}e` }));
+  state.subs.forEach((s) => ev.push({ m: s.minute, cls: "sub", label: `Substitution #${s.out} ⇄ #${s.in}, ${s.minute}'` }));
   state.decisions.filter((d) => d.decision === "snooze")
-    .forEach((d) => ev.push({ m: d.minute, cls: "snooze", label: `Alerte n°${d.out} ignorée, ${d.minute}e` }));
+    .forEach((d) => ev.push({ m: d.minute, cls: "snooze", label: `Alert #${d.out} snoozed, ${d.minute}'` }));
   $("#marks").innerHTML = ev.map((e) =>
     `<span class="mark ${e.cls}" style="--x:${e.m / M.MATCH_MINUTES}" title="${esc(e.label)}"></span>`).join("");
 }
 
-// ---------------------------------------------------------------- carte de changement
+// ---------------------------------------------------------------- substitution card
 function subCard(p, kind, value) {
   return `
-    <a class="sub-card ${kind}" href="#/joueuse/${p.n}">
+    <a class="sub-card ${kind}" href="#/player/${p.n}">
       <div class="sub-card-top">
-        <span class="sub-dir">${kind === "out" ? "Sort" : "Entre"}</span>
+        <span class="sub-dir">${kind === "out" ? "Off" : "On"}</span>
         <b class="sub-metric">${value.text}</b>
       </div>
       <div class="sub-card-who">
         ${avatar(p.n, kind, 34)}
-        <span class="sub-who"><b>${esc(p.name)}</b><small>n°${p.n} · ${esc(p.pos)}</small></span>
+        <span class="sub-who"><b>${esc(p.name)}</b><small>#${p.n} · ${esc(M.posShort(p.pos))}</small></span>
       </div>
       <span class="bar ${kind}" style="--v:${Math.round(value.v)}"><i></i></span>
     </a>`;
@@ -155,11 +155,11 @@ function boardHTML(recos) {
     const outfield = state.snap.states.filter((s) => s.player.pos !== "GB");
     const tired = outfield.filter((s) => s.status === "out");
     const status = tired.length
-      ? `${tired.length} à bout · ${done >= M.MAX_SUBS ? "quota atteint" : "aucun relais"}`
-      : "Aucun changement conseillé";
+      ? `${tired.length} exhausted · ${done >= M.MAX_SUBS ? "limit reached" : "no fresh sub"}`
+      : "No substitution advised";
     return `
-      <section class="panel board calm compact" aria-label="Changements conseillés">
-        <h2>Changements</h2>
+      <section class="panel board calm compact" aria-label="Suggested substitutions">
+        <h2>Substitutions</h2>
         <span class="meta">${status} · ${done}/${M.MAX_SUBS}</span>
       </section>`;
   }
@@ -167,25 +167,25 @@ function boardHTML(recos) {
   state.pinned = r.out.n;
   const delta = Math.round(r.in.forme - r.reserve);
   const picks = recos.length > 1
-    ? `<div class="board-picks" role="group" aria-label="Alertes en attente">${recos.map((x) =>
+    ? `<div class="board-picks" role="group" aria-label="Pending alerts">${recos.map((x) =>
       `<button type="button" class="pick-btn" data-act="pin" data-out="${x.out.n}" aria-pressed="${x.out.n === r.out.n}">#${x.out.n}</button>`).join("")}</div>`
     : "";
   return `
-    <section class="panel board alert" aria-label="Changement conseillé">
+    <section class="panel board alert" aria-label="Suggested substitution">
       <header class="panel-head">
-        <h2>Changement conseillé <span class="board-min">${r.minute}'</span></h2>
+        <h2>Suggested substitution <span class="board-min">${r.minute}'</span></h2>
         ${picks}
       </header>
       <div class="sub-pair">
-        ${subCard(r.out, "out", { text: `${r.reserve} %`, v: r.reserve })}
+        ${subCard(r.out, "out", { text: `${r.reserve}%`, v: r.reserve })}
         <div class="sub-mid" aria-hidden="true"><span class="sub-arrow">→</span>${delta > 0 ? `<span class="sub-delta">+${delta}</span>` : ""}</div>
         ${subCard(r.in, "in", { text: `${r.in.forme}/100`, v: r.in.forme })}
       </div>
       <p class="board-eta">${M.etaPhrase(r.eta, { html: true })}${r.trend ? ` <span class="board-sep">·</span> <span class="range">${esc(r.trend)} pts / 10 min</span>` : ""}</p>
       <div class="board-actions">
-        <button class="btn go" data-act="accept" data-out="${r.out.n}">Valider</button>
-        <button class="btn ghost" data-act="snooze" data-out="${r.out.n}">Ignorer ${SNOOZE_MIN} min</button>
-        <button class="btn link" data-act="why" data-out="${r.out.n}">Détails</button>
+        <button class="btn go" data-act="accept" data-out="${r.out.n}">Confirm</button>
+        <button class="btn ghost" data-act="snooze" data-out="${r.out.n}">Snooze ${SNOOZE_MIN} min</button>
+        <button class="btn link" data-act="why" data-out="${r.out.n}">Details</button>
       </div>
     </section>`;
 }
@@ -194,17 +194,17 @@ function decisionsLine() {
   const d = state.decisions;
   if (!d.length) return "";
   const agreed = d.filter((x) => x.decision === "accept").length;
-  return `${d.length} décision${d.length > 1 ? "s" : ""} · ${agreed} validée${agreed > 1 ? "s" : ""}`;
+  return `${d.length} decision${d.length > 1 ? "s" : ""} · ${agreed} confirmed`;
 }
 
-// ---------------------------------------------------------------- vue match
+// ---------------------------------------------------------------- match view
 function mountMatch() {
   $("#view").innerHTML = `
     <div class="match-grid">
       <section class="panel pitch-panel">
         <header class="panel-head">
-          <h2>Terrain · 4-3-3</h2><span id="match-meta" class="meta"></span>
-          <label class="meta timestral-model">Modèle Timestral
+          <h2>Pitch · 4-3-3</h2><span id="match-meta" class="meta"></span>
+          <label class="meta timestral-model">Timestral model
             <select id="timestral-checkpoint">
               <option value="28M">28M</option>
               <option value="123M">123M</option>
@@ -214,16 +214,16 @@ function mountMatch() {
         </header>
         <div id="pitch" class="pitch-box"></div>
         <p class="legend">
-          <span><i class="sw ok"></i>Correcte</span>
-          <span><i class="sw watch"></i>Vigilance</span>
-          <span><i class="sw out"></i>Critique</span>
+          <span><i class="sw ok"></i>Good</span>
+          <span><i class="sw watch"></i>Watch</span>
+          <span><i class="sw out"></i>Critical</span>
           <span><i class="sw opp"></i>Tottenham</span>
         </p>
       </section>
       <div class="side">
         <div id="board"></div>
         <section class="panel reserve-panel">
-          <header class="panel-head"><h2>Réserve · 11 sur le terrain</h2><span class="meta">Seuil ${M.THRESHOLD} %</span></header>
+          <header class="panel-head"><h2>Reserve · 11 on the pitch</h2><span class="meta">Threshold ${M.THRESHOLD}%</span></header>
           <ol id="squad" class="res-list match-list"></ol>
           <p id="decisions" class="panel-foot" hidden></p>
         </section>
@@ -275,15 +275,15 @@ function mountMatch() {
     drawPitch(true);
     syncListHover("#squad", "row-", null);
   });
-  // pointerdown : le terrain est redessiné en continu, un « click » perdrait sa cible.
+  // pointerdown: the pitch is redrawn continuously, a "click" would lose its target.
   pitch.addEventListener("pointerdown", (e) => {
     if (e.button !== 0) return;
     const n = nearest(e);
-    if (n !== null) location.hash = `#/joueuse/${n}`;
+    if (n !== null) location.hash = `#/player/${n}`;
   });
 }
 
-// Halo et étiquette uniquement sur le joueur que la souris survole.
+// Halo and label only on the player the mouse is hovering.
 function syncListHover(listSel, prefix, n, scroll = false) {
   const list = $(listSel);
   if (!list) return;
@@ -307,7 +307,7 @@ function updateMatch() {
   const done = state.subs.filter((x) => x.minute <= snap.minute).length;
   keepFocus(() => {
     const meta = $("#match-meta");
-    if (meta) meta.textContent = `${done}/${M.MAX_SUBS} changements · ${realMatch() ? "Match suivi" : "Simulation"}`;
+    if (meta) meta.textContent = `${done}/${M.MAX_SUBS} subs · ${realMatch() ? "Tracked match" : "Simulation"}`;
     setHTML($("#board"), boardHTML(snap.recos));
     const rank = { out: 0, watch: 1, ok: 2 };
     const rows = [...snap.states].sort((a, b) => rank[a.status] - rank[b.status] || a.reserve - b.reserve);
@@ -315,10 +315,10 @@ function updateMatch() {
       const kit = s.player.n === state.pinned && snap.recos.length ? "out" : "home";
       const eta = s.status === "ok" ? "" : M.formatEta(s.eta).main;
       return `<li>
-        <a class="res-row ${s.status}" href="#/joueuse/${s.player.n}" data-focus="row-${s.player.n}">
+        <a class="res-row ${s.status}" href="#/player/${s.player.n}" data-focus="row-${s.player.n}">
           <span class="res-num">${s.player.n}</span>
           ${avatar(s.player.n, kit, 30)}
-          <span class="who"><b>${esc(s.player.name)}</b><small>${s.player.pos}${s.entered ? ` · entrée ${s.entered}'` : ""}${state.starred.has(s.player.n) ? " · ★" : ""}</small></span>
+          <span class="who"><b>${esc(s.player.name)}</b><small>${M.posShort(s.player.pos)}${s.entered ? ` · on ${s.entered}'` : ""}${state.starred.has(s.player.n) ? " · ★" : ""}</small></span>
           <span class="meter"><span class="bar ${s.status}" style="--v:${Math.round(s.reserve)}"><i></i></span>${eta ? `<small>${esc(eta)}</small>` : ""}</span>
           <span class="val">${pct(s.reserve)}</span>
         </a></li>`;
@@ -344,38 +344,38 @@ function drawPitch(force = false) {
   el.innerHTML = pitchSVG(state.snap.states, state.clock / 60, focus);
 }
 
-// ---------------------------------------------------------------- vue fiche joueuse
+// ---------------------------------------------------------------- player view
 function mountPlayer(n, raw = String(n)) {
   const p = M.byN[n];
-  if (!p) { $("#view").innerHTML = `<section class="panel"><p class="empty">Aucun joueur n°${esc(raw)}. <a href="#/effectif">Voir l'effectif</a>.</p></section>`; return; }
+  if (!p) { $("#view").innerHTML = `<section class="panel"><p class="empty">No player #${esc(raw)}. <a href="#/squad">See the squad</a>.</p></section>`; return; }
   const fs = M.formeSeries(p);
   const formeOpts = {
     width: 520, height: 190, xMin: -13, xMax: 7, yMin: 20, yMax: 100,
-    history: fs.history, forecast: fs.forecast, nowX: 0, nowLabel: "Ce matin",
+    history: fs.history, forecast: fs.forecast, nowX: 0, nowLabel: "This morning",
     yTicks: [40, 60, 80, 100], xTicks: [-13, -7, 0, 7],
-    xFmt: (x) => (x === 0 ? "J" : x > 0 ? `J+${x}` : `J${x}`),
+    xFmt: (x) => (x === 0 ? "D" : x > 0 ? `D+${x}` : `D${x}`),
     unit: "/100",
-    label: `Forme du matin sur 14 jours et prévision à 7 jours pour la n°${n}`,
+    label: `Morning form over 14 days and 7-day forecast for #${n}`,
   };
   const formeChart = seriesChart(formeOpts);
   $("#view").innerHTML = `
     <div class="player">
       <header class="panel player-head">
-        <a class="back" href="#/match">← Direct</a>
+        <a class="back" href="#/match">← Live</a>
         ${avatar(p.n, "home", 64)}
         <div class="id">
-          <h1>${esc(p.name)} <span class="shirt">n°${p.n}</span></h1>
-          <p>${esc(M.POS_LABEL[p.pos])} · ${p.pos} · réf. ${p.code} · ${p.starter ? "titulaire" : "remplaçant"}</p>
+          <h1>${esc(p.name)} <span class="shirt">#${p.n}</span></h1>
+          <p>${esc(M.POS_LABEL[p.pos])} · ${M.posShort(p.pos)} · ref. ${p.code} · ${p.starter ? "starter" : "substitute"}</p>
         </div>
         <div id="player-status" class="head-status"></div>
-        <button class="btn ghost star" data-act="star" data-n="${p.n}" aria-pressed="${state.starred.has(p.n)}">${state.starred.has(p.n) ? "★ Surveillé" : "☆ Surveiller"}</button>
+        <button class="btn ghost star" data-act="star" data-n="${p.n}" aria-pressed="${state.starred.has(p.n)}">${state.starred.has(p.n) ? "★ Watched" : "☆ Watch"}</button>
       </header>
       <div class="player-grid">
         <section class="panel live">
-          <header class="panel-head"><h2 id="live-title">Pendant le match</h2>
-            <div class="tabs" role="tablist" aria-label="Indicateur affiché">
-              <button role="tab" data-tab="reserve" aria-selected="${state.liveTab === "reserve"}">Réserve</button>
-              <button role="tab" data-tab="hr" aria-selected="${state.liveTab === "hr"}">Cardio SoccerMon</button>
+          <header class="panel-head"><h2 id="live-title">During the match</h2>
+            <div class="tabs" role="tablist" aria-label="Displayed indicator">
+              <button role="tab" data-tab="reserve" aria-selected="${state.liveTab === "reserve"}">Reserve</button>
+              <button role="tab" data-tab="hr" aria-selected="${state.liveTab === "hr"}">SoccerMon heart rate</button>
               <button role="tab" data-tab="distance" aria-selected="${state.liveTab === "distance"}">Distance</button>
             </div></header>
           <div id="live-chart" class="chart-box"></div>
@@ -384,11 +384,11 @@ function mountPlayer(n, raw = String(n)) {
         </section>
         <aside class="side" id="player-side"></aside>
         <section class="panel morning">
-          <header class="panel-head"><h2>Forme ce matin</h2><span class="meta">Questionnaire et charge · prévision 7 jours</span></header>
+          <header class="panel-head"><h2>Form this morning</h2><span class="meta">Questionnaire and load · 7-day forecast</span></header>
           <div class="morning-grid">
             <div class="forme-score"><span class="big">${p.forme}</span><small>/100</small></div>
             <ul class="factors">${M.wellnessFactors(p).map((f) => `
-              <li class="${f.flag ? "flag" : ""}"><span>${f.label}</span><b>${f.value}</b>${f.flag ? `<em>pèse</em>` : ""}</li>`).join("")}</ul>
+              <li class="${f.flag ? "flag" : ""}"><span>${f.label}</span><b>${f.value}</b>${f.flag ? `<em>concern</em>` : ""}</li>`).join("")}</ul>
             <div id="morning-chart" class="chart-box small">${formeChart}</div>
           </div>
         </section>
@@ -396,7 +396,7 @@ function mountPlayer(n, raw = String(n)) {
     </div>`;
 }
 
-// Prévision Timestral de distance (backend) : une requête à la fois, seule la dernière demandée compte.
+// Timestral distance forecast (backend): one request at a time, only the latest one requested counts.
 const dist = { want: null, key: null, data: null, error: null, busy: false };
 
 function requestDistance(slot, asOfS) {
@@ -416,7 +416,7 @@ async function pumpDistance() {
     dist.error = null;
   } catch (err) {
     dist.data = null;
-    dist.error = err.message || "backend injoignable";
+    dist.error = err.message || "backend unreachable";
   }
   dist.key = key;
   dist.busy = false;
@@ -429,14 +429,14 @@ function renderDistance(n, st, end, sub) {
     setHTML($("#live-chart"), `<p class="empty">${msg}</p>`);
     $("#live-caption").textContent = "";
   };
-  if (!st) return empty(`Sortie à la ${sub.minute}e : pas de prévision hors du terrain.`);
-  if (!realMatch()) return empty("Suivi Metrica non chargé : pas de distance réelle à prévoir.");
+  if (!st) return empty(`Subbed off at ${sub.minute}': no forecast off the pitch.`);
+  if (!realMatch()) return empty("Metrica tracking not loaded: no real distance to forecast.");
 
   const slot = M.metricaSlot(st);
   const asOfS = end * 60;
   const fresh = dist.key === requestDistance(slot, asOfS);
   const d = dist.data?.slot === slot && dist.data?.checkpoint === timestralCheckpoint ? dist.data : null;
-  if (!d) return empty(fresh && dist.error ? `Prévision indisponible : ${esc(dist.error)}` : "Prévision Timestral en cours…");
+  if (!d) return empty(fresh && dist.error ? `Forecast unavailable: ${esc(dist.error)}` : "Timestral forecast in progress…");
 
   const toMin = (s) => s / 60;
   const series = d.series.distance_m;
@@ -459,11 +459,11 @@ function renderDistance(n, st, end, sub) {
     history, forecast, nowX: now,
     yTicks: [0, yMax / 4, yMax / 2, (3 * yMax) / 4, yMax].map(Math.round),
     xTicks, xFmt: (x) => `${x}'`,
-    label: `Distance par tranche de 30 s de la n°${n} et prévision Timestral`,
+    label: `Distance per 30 s window for #${n} and Timestral forecast`,
   }));
-  $("#live-caption").innerHTML = `Distance sur les 30 dernières secondes : <b>${Math.round(lastObs.y)} m</b>. `
-    + `Zone ombrée : prévision Timestral-${esc(d.checkpoint)} (q10–q90) sur ${d.horizon_s / 60} min, `
-    + `calculée en ${Math.round(d.latency_ms)} ms.${fresh ? "" : " Mise à jour…"}`;
+  $("#live-caption").innerHTML = `Distance over the last 30 seconds: <b>${Math.round(lastObs.y)} m</b>. `
+    + `Shaded area: Timestral-${esc(d.checkpoint)} forecast (q10–q90) over ${d.horizon_s / 60} min, `
+    + `computed in ${Math.round(d.latency_ms)} ms.${fresh ? "" : " Updating…"}`;
 }
 
 function updatePlayer(n) {
@@ -473,23 +473,23 @@ function updatePlayer(n) {
   const st = snap.byN[n];
   const sub = state.subs.find((s) => (s.out === n || s.in === n));
   keepFocus(() => {
-    let status = `<span class="chip">Sur le banc</span>`;
-    if (st) status = `<span class="chip ${STATUS[st.status].cls}">${STATUS[st.status].label}</span><span class="head-val">Réserve ${pct(st.reserve)}</span>`;
-    else if (sub && sub.out === n && sub.minute <= snap.minute) status = `<span class="chip">Sortie à la ${sub.minute}e</span>`;
+    let status = `<span class="chip">On the bench</span>`;
+    if (st) status = `<span class="chip ${STATUS[st.status].cls}">${STATUS[st.status].label}</span><span class="head-val">Reserve ${pct(st.reserve)}</span>`;
+    else if (sub && sub.out === n && sub.minute <= snap.minute) status = `<span class="chip">Subbed off at ${sub.minute}'</span>`;
     setHTML($("#player-status"), status);
 
     const entered = st ? st.entered : (sub && sub.out === n ? 0 : null);
     const end = st ? snap.minute : (sub && sub.out === n ? Math.min(sub.minute, snap.minute) : null);
     const showCardio = state.liveTab === "hr";
     const cardio = $("#live-cardio");
-    $("#live-title").textContent = showCardio ? "Replay capteur" : "Pendant le match";
+    $("#live-title").textContent = showCardio ? "Sensor replay" : "During the match";
     $("#live-chart").hidden = showCardio;
     $("#live-caption").hidden = showCardio;
     cardio.hidden = !showCardio;
     if (showCardio) {
       if (!cardio.querySelector("form")) mountSoccerMonCardio(cardio);
     } else if (entered === null || end === null) {
-      setHTML($("#live-chart"), `<p class="empty">Pas encore entrée en jeu.</p>`);
+      setHTML($("#live-chart"), `<p class="empty">Not on the pitch yet.</p>`);
       $("#live-caption").textContent = "";
     } else if (state.liveTab === "distance") {
       renderDistance(n, st, end, sub);
@@ -507,55 +507,55 @@ function updatePlayer(n) {
         width: 640, height: 250, xMin: 0, xMax: Math.max(M.MATCH_MINUTES, end + M.HORIZON),
         yMin: 0, yMax: 100,
         history: hist, forecast: fc, nowX: st ? end : null,
-        threshold: M.THRESHOLD, thresholdLabel: `Seuil ${M.THRESHOLD} %`,
+        threshold: M.THRESHOLD, thresholdLabel: `Threshold ${M.THRESHOLD}%`,
         crossing,
         yTicks: [0, 25, 50, 75, 100],
         xTicks: [0, 15, 30, 45, 60, 75, 90, 105],
         xFmt: (x) => `${x}'`,
-        unit: " %",
-        label: `Réserve de la n°${n} et prévision simulée`,
+        unit: "%",
+        label: `Reserve of #${n} and simulated forecast`,
       };
       const liveBox = $("#live-chart");
       setHTML(liveBox, seriesChart(liveOpts));
       bindChartHover(liveBox, liveOpts);
-      if (!st) $("#live-caption").textContent = `Sortie à la ${sub.minute}e.`;
-      else $("#live-caption").innerHTML = `Réserve <b>${pct(st.reserve)}</b> de son intensité habituelle. ${M.etaPhrase(st.eta, { html: true })}. Zone ombrée : fourchette simulée (q10–q90).`;
+      if (!st) $("#live-caption").textContent = `Subbed off at ${sub.minute}'.`;
+      else $("#live-caption").innerHTML = `Reserve <b>${pct(st.reserve)}</b> of their usual intensity. ${M.etaPhrase(st.eta, { html: true })}. Shaded area: simulated range (q10–q90).`;
     }
 
     const recos = snap.recos.filter((r) => r.out.n === n);
     setHTML($("#player-side"), st
       ? boardHTML(recos)
-      : `<section class="panel board calm"><header class="panel-head"><h2>Changements</h2></header><p class="board-note">${sub && sub.in === n ? `Entrera à la ${sub.minute}e.` : "Pas sur le terrain."}</p></section>`);
+      : `<section class="panel board calm"><header class="panel-head"><h2>Substitutions</h2></header><p class="board-note">${sub && sub.in === n ? `Will come on at ${sub.minute}'.` : "Not on the pitch."}</p></section>`);
   });
 }
 
-// ---------------------------------------------------------------- vue effectif
+// ---------------------------------------------------------------- squad view
 function mountSquad() {
   $("#view").innerHTML = `
     <div class="squad-grid">
       <section class="panel squad-main">
-        <header class="panel-head"><h2>Effectif · avant match</h2><span class="meta">Forme du matin (questionnaire + charge) et prévision Timestral à 7 jours</span></header>
+        <header class="panel-head"><h2>Squad · pre-match</h2><span class="meta">Morning form (questionnaire + load) and 7-day Timestral forecast</span></header>
         <div class="table-wrap"><table class="squad-table">
           <thead><tr>
-            <th scope="col"><button data-sort="n">N°</button></th>
-            <th scope="col">Joueur</th>
-            <th scope="col">Poste</th>
-            <th scope="col"><button data-sort="forme">Forme</button></th>
-            <th scope="col"><button data-sort="sleep">Sommeil</button></th>
-            <th scope="col"><button data-sort="sore">Courbatures</button></th>
-            <th scope="col"><button data-sort="acwr">Charge A/C</button></th>
-            <th scope="col">7 jours</th>
-            <th scope="col">En match</th>
+            <th scope="col"><button data-sort="n">No.</button></th>
+            <th scope="col">Player</th>
+            <th scope="col">Position</th>
+            <th scope="col"><button data-sort="forme">Form</button></th>
+            <th scope="col"><button data-sort="sleep">Sleep</button></th>
+            <th scope="col"><button data-sort="sore">Soreness</button></th>
+            <th scope="col"><button data-sort="acwr">A:C load</button></th>
+            <th scope="col">7 days</th>
+            <th scope="col">In match</th>
           </tr></thead>
           <tbody id="squad-body"></tbody>
         </table></div>
       </section>
       <div class="squad-side">
         <section class="panel" aria-labelledby="squad-cardio-title">
-          <header class="panel-head"><h2 id="squad-cardio-title">BPM prévus à 5 minutes</h2></header>
+          <header class="panel-head"><h2 id="squad-cardio-title">BPM forecast 5 minutes ahead</h2></header>
           <div id="squad-cardio"></div>
         </section>
-        <aside id="squad-stats" class="squad-side" aria-label="Statistiques collectives"></aside>
+        <aside id="squad-stats" class="squad-side" aria-label="Team statistics"></aside>
       </div>
     </div>`;
   mountSoccerMonCardio($("#squad-cardio"));
@@ -574,16 +574,16 @@ function squadStatsHTML() {
   const watchN = players.filter((p) => p.forme >= 60 && p.forme < 75).length;
   const outN = players.filter((p) => p.forme < 60).length;
 
-  const avgSleep = avg(players.map((p) => p.wellness.sleepH)).toFixed(1).replace(".", ",");
+  const avgSleep = avg(players.map((p) => p.wellness.sleepH)).toFixed(1);
   const lowSleep = players.filter((p) => p.wellness.sleepH < 7).length;
   const highSore = players.filter((p) => p.wellness.soreness >= 4).length;
   const highAcwr = players.filter((p) => p.wellness.acwr > 1.3).length;
 
   const lines = [
-    { key: "G", label: "Gardiens" },
-    { key: "D", label: "Défense" },
-    { key: "M", label: "Milieu" },
-    { key: "A", label: "Attaque" },
+    { key: "G", label: "Goalkeepers" },
+    { key: "D", label: "Defence" },
+    { key: "M", label: "Midfield" },
+    { key: "A", label: "Attack" },
   ].map((l) => {
     const grp = players.filter((p) => p.line === l.key);
     const f = Math.round(avg(grp.map((p) => p.forme)));
@@ -611,56 +611,56 @@ function squadStatsHTML() {
 
   return `
     <section class="panel">
-      <header class="panel-head"><h2>Synthèse groupe</h2><span class="meta">${players.length} joueurs</span></header>
+      <header class="panel-head"><h2>Group summary</h2><span class="meta">${players.length} players</span></header>
       <div class="kpi-row">
         <div class="kpi">
-          <span class="kpi-label">Forme moyenne</span>
+          <span class="kpi-label">Average form</span>
           <strong class="kpi-val ${avgForme >= 75 ? "ok" : avgForme >= 60 ? "watch" : "out"}">${avgForme}<span>/100</span></strong>
-          <small class="kpi-sub">XI : ${avgStart} · Banc : ${avgBench}</small>
+          <small class="kpi-sub">XI: ${avgStart} · Bench: ${avgBench}</small>
         </div>
         <div class="kpi">
-          <span class="kpi-label">Sommeil moyen</span>
+          <span class="kpi-label">Average sleep</span>
           <strong class="kpi-val">${avgSleep}<span> h</span></strong>
-          <small class="kpi-sub ${lowSleep ? "hot" : ""}">${lowSleep} sous 7 h</small>
+          <small class="kpi-sub ${lowSleep ? "hot" : ""}">${lowSleep} under 7 h</small>
         </div>
       </div>
-      <div class="dist-bar" aria-label="Répartition forme : ${okN} prêts, ${watchN} à surveiller, ${outN} diminués">
+      <div class="dist-bar" aria-label="Form breakdown: ${okN} ready, ${watchN} to watch, ${outN} below par">
         <span class="dist-ok" style="flex:${okN}"></span>
         <span class="dist-watch" style="flex:${watchN}"></span>
         <span class="dist-out" style="flex:${outN}"></span>
       </div>
       <p class="dist-legend">
-        <span><i class="sw ok"></i>${okN} prêts</span>
-        <span><i class="sw watch"></i>${watchN} vigilance</span>
-        <span><i class="sw out"></i>${outN} entamés</span>
+        <span><i class="sw ok"></i>${okN} ready</span>
+        <span><i class="sw watch"></i>${watchN} watch</span>
+        <span><i class="sw out"></i>${outN} tired</span>
       </p>
       <div class="stat-alerts">
-        <span>Courbatures ≥ 4/5 : <b class="${highSore ? "hot" : ""}">${highSore}</b></span>
-        <span>Charge A/C &gt; 1,3 : <b class="${highAcwr ? "hot" : ""}">${highAcwr}</b></span>
+        <span>Soreness ≥ 4/5: <b class="${highSore ? "hot" : ""}">${highSore}</b></span>
+        <span>A:C load &gt; 1.3: <b class="${highAcwr ? "hot" : ""}">${highAcwr}</b></span>
       </div>
     </section>
 
     <section class="panel">
-      <header class="panel-head"><h2>Par ligne</h2><span class="meta">Forme matin · réserve live</span></header>
+      <header class="panel-head"><h2>By line</h2><span class="meta">Morning form · live reserve</span></header>
       <ul class="line-list">${lines}</ul>
     </section>
 
     <section class="panel">
-      <header class="panel-head"><h2>Vigilance &amp; banc</h2><span class="meta">${doneSubs.length}/${M.MAX_SUBS} changements</span></header>
-      <p class="mini-title">Signaux avant match</p>
+      <header class="panel-head"><h2>Watch list &amp; bench</h2><span class="meta">${doneSubs.length}/${M.MAX_SUBS} subs</span></header>
+      <p class="mini-title">Pre-match signals</p>
       <ul class="mini-list">${flagged.map(({ p, flags }) => `
-        <li><a href="#/joueuse/${p.n}" data-focus="sq-f-${p.n}">
-          <span class="mini-num">n°${p.n}</span>
-          <span class="mini-who"><b>${esc(p.name)}</b><small>${flags.length ? flags.map((f) => f.label.toLowerCase()).slice(0, 2).join(" · ") : "forme basse"}</small></span>
+        <li><a href="#/player/${p.n}" data-focus="sq-f-${p.n}">
+          <span class="mini-num">#${p.n}</span>
+          <span class="mini-who"><b>${esc(p.name)}</b><small>${flags.length ? flags.map((f) => f.label.toLowerCase()).slice(0, 2).join(" · ") : "low form"}</small></span>
           <span class="chip ${p.forme < 60 ? "out" : "watch"}">${p.forme}</span>
         </a></li>`).join("")}</ul>
-      <p class="mini-title">Relais frais disponibles</p>
+      <p class="mini-title">Fresh subs available</p>
       <ul class="mini-list">${availBench.length ? availBench.map((p) => `
-        <li><a href="#/joueuse/${p.n}" data-focus="sq-b-${p.n}">
-          <span class="mini-num">n°${p.n}</span>
-          <span class="mini-who"><b>${esc(p.name)}</b><small>${p.pos} · A/C ${p.wellness.acwr.toFixed(2).replace(".", ",")}</small></span>
+        <li><a href="#/player/${p.n}" data-focus="sq-b-${p.n}">
+          <span class="mini-num">#${p.n}</span>
+          <span class="mini-who"><b>${esc(p.name)}</b><small>${M.posShort(p.pos)} · A:C ${p.wellness.acwr.toFixed(2)}</small></span>
           <span class="chip ok">${p.forme}</span>
-        </a></li>`).join("") : `<li class="muted" style="padding:4px 0">Plus de joueur de champ disponible.</li>`}</ul>
+        </a></li>`).join("") : `<li class="muted" style="padding:4px 0">No outfield player left.</li>`}</ul>
     </section>`;
 }
 
@@ -681,13 +681,13 @@ function updateSquad() {
       const level = p.forme >= 75 ? "ok" : p.forme >= 60 ? "watch" : "out";
       return `<tr>
         <td class="num">${p.n}</td>
-        <td><a class="who-cell" href="#/joueuse/${p.n}" data-focus="sq-${p.n}">${avatar(p.n, "home", 32)}<span><b>${esc(p.name)}${state.starred.has(p.n) ? ` <i class="star-mark">★</i>` : ""}</b><small>${p.starter ? "titulaire" : "banc"}</small></span></a></td>
-        <td class="muted">${p.pos}</td>
+        <td><a class="who-cell" href="#/player/${p.n}" data-focus="sq-${p.n}">${avatar(p.n, "home", 32)}<span><b>${esc(p.name)}${state.starred.has(p.n) ? ` <i class="star-mark">★</i>` : ""}</b><small>${p.starter ? "starter" : "bench"}</small></span></a></td>
+        <td class="muted">${M.posShort(p.pos)}</td>
         <td><span class="bar ${level}" style="--v:${p.forme}"><i></i></span> <b class="val">${p.forme}</b></td>
-        <td class="mono ${w.sleepH < 7 ? "hot" : ""}">${String(w.sleepH).replace(".", ",")} h</td>
+        <td class="mono ${w.sleepH < 7 ? "hot" : ""}">${w.sleepH} h</td>
         <td class="mono ${w.soreness >= 4 ? "hot" : ""}">${w.soreness}/5</td>
-        <td class="mono ${w.acwr > 1.3 ? "hot" : ""}">${w.acwr.toFixed(2).replace(".", ",")}</td>
-        <td>${sparkline({ history: fs.history.slice(-7), forecast: fs.forecast, yMin: 20, yMax: 100, threshold: 60, label: `Forme de la n°${p.n}, 7 jours passés et prévus` })}</td>
+        <td class="mono ${w.acwr > 1.3 ? "hot" : ""}">${w.acwr.toFixed(2)}</td>
+        <td>${sparkline({ history: fs.history.slice(-7), forecast: fs.forecast, yMin: 20, yMax: 100, threshold: 60, label: `Form of #${p.n}, past 7 days and forecast` })}</td>
         <td>${st ? `<span class="chip ${STATUS[st.status].cls}">${pct(st.reserve)}</span>` : `<span class="muted">—</span>`}</td>
       </tr>`;
     }).join(""));
@@ -695,47 +695,47 @@ function updateSquad() {
   });
 }
 
-// ---------------------------------------------------------------- vue avant match
-const LINE_NAME = { G: "Gardiens", D: "Défenseurs", M: "Milieux", A: "Attaquants" };
-const RISK_TEXT = { high: "risque de blessure élevé", medium: "risque modéré", low: "" };
+// ---------------------------------------------------------------- pre-match view
+const LINE_NAME = { G: "Goalkeepers", D: "Defenders", M: "Midfielders", A: "Forwards" };
+const RISK_TEXT = { high: "high injury risk", medium: "moderate risk", low: "" };
 const formeLevel = (f) => (f >= 75 ? "ok" : f >= 60 ? "watch" : "out");
 
 function mountPrematch() {
   $("#view").innerHTML = `
     <div class="match-grid prematch">
       <section class="panel pitch-panel">
-        <header class="panel-head"><h2>Composition · 4-3-3</h2>
-          <div class="tabs" id="xi-tabs" role="tablist" aria-label="Composition affichée" hidden>
+        <header class="panel-head"><h2>Lineup · 4-3-3</h2>
+          <div class="tabs" id="xi-tabs" role="tablist" aria-label="Displayed lineup" hidden>
             <button role="tab" id="xi-tab-agent" aria-controls="lineup" data-xiview="agent">Plan</button>
-            <button role="tab" id="xi-tab-current" aria-controls="lineup" data-xiview="current">Actuelle</button>
+            <button role="tab" id="xi-tab-current" aria-controls="lineup" data-xiview="current">Current</button>
           </div></header>
         <div id="lineup" class="pitch-box" role="tabpanel"></div>
         <p class="legend" id="xi-legend"></p>
       </section>
       <div class="side">
         <section class="panel board lg" aria-labelledby="lg-title">
-          <header class="panel-head"><h2 id="lg-title" tabindex="-1">Charge &amp; temps de jeu</h2><span class="meta">Plafonds avant match</span></header>
+          <header class="panel-head"><h2 id="lg-title" tabindex="-1">Load &amp; playing time</h2><span class="meta">Pre-match caps</span></header>
           <form id="lg-form" class="lg-form">
-            <label for="lg-question">Consigne pour ce match</label>
+            <label for="lg-question">Instructions for this match</label>
             <div class="lg-ask">
               <input id="lg-question" type="text" maxlength="300" value="${esc(LG.DEFAULT_QUESTION)}" autocomplete="off">
-              <button class="btn ghost" id="lg-run" type="submit">Calculer le plan</button>
+              <button class="btn ghost" id="lg-run" type="submit">Compute plan</button>
             </div>
           </form>
           <div id="lg-status" aria-live="polite"></div>
           <p id="lg-elapsed" class="lg-elapsed" aria-hidden="true" hidden></p>
           <div id="lg-result"></div>
           <div id="lg-decide" class="lg-decide" hidden>
-            <label for="lg-comment">Note du staff (facultatif)</label>
+            <label for="lg-comment">Staff note (optional)</label>
             <input id="lg-comment" type="text" maxlength="300" autocomplete="off">
             <div class="board-actions">
-              <button class="btn go" data-act="lg-approve">Approuver le plan</button>
-              <button class="btn ghost" data-act="lg-reject">Rejeter</button>
+              <button class="btn go" data-act="lg-approve">Approve plan</button>
+              <button class="btn ghost" data-act="lg-reject">Reject</button>
             </div>
           </div>
         </section>
         <section class="panel reserve-panel">
-          <header class="panel-head"><h2>Effectif · ${M.PLAYERS.length} joueurs</h2><span id="roster-meta" class="meta">Forme du matin</span></header>
+          <header class="panel-head"><h2>Squad · ${M.PLAYERS.length} players</h2><span id="roster-meta" class="meta">Morning form</span></header>
           <ol id="roster" class="res-list match-list roster-list"></ol>
         </section>
       </div>
@@ -770,7 +770,7 @@ function mountPrematch() {
   });
   const open = (e) => {
     const g = e.target.closest("g[data-n]");
-    if (g) location.hash = `#/joueuse/${g.dataset.n}`;
+    if (g) location.hash = `#/player/${g.dataset.n}`;
   };
   box.addEventListener("click", open);
   box.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(e); } });
@@ -783,7 +783,7 @@ function mountPrematch() {
     $(`#xi-tab-${state.xiView}`).focus();
   });
   $("#lg-form").addEventListener("submit", (e) => { e.preventDefault(); runAgent(); });
-  // « Au repos » garde son état ouvert/fermé quand le résultat est redessiné.
+  // "Resting" keeps its open/closed state when the result is redrawn.
   $("#lg-result").addEventListener("toggle", (e) => {
     if (e.target.matches("details.lg-rest")) LG.lg.restOpen = e.target.open;
     if (e.target.matches("details.lg-summary")) LG.lg.msgOpen = e.target.open;
@@ -799,9 +799,9 @@ let lgBacktestAsked = false;
 let lgTimer = 0;
 const hasPlan = () => Boolean(LG.lg.run);
 const xiViews = () => (hasPlan() ? ["agent", "current"] : ["current"]);
-const STATE_FR = { approved: "approuvé", rejected: "rejeté", pending: "en attente" };
+const STATE_LABEL = { approved: "approved", rejected: "rejected", pending: "pending" };
 
-/** Plan approuvé (ici, sur un autre poste ou avant un rechargement) : le direct démarre avec son onze. */
+/** Approved plan (here, on another device or before a reload): the live match starts with its XI. */
 function applyApproved(announce) {
   const xi = LG.agentXI(LG.lg.run.plan.lineup);
   if (xi) {
@@ -809,18 +809,18 @@ function applyApproved(announce) {
     Object.assign(state, { subs: [], snoozed: new Map(), decisions: [], announced: new Set(), pinned: null });
   }
   if (announce) {
-    toast(xi ? "Plan approuvé : le match en direct démarre avec le onze de l'agent."
-      : "Plan approuvé. Certains titulaires ne sont pas dans l'effectif affiché : la composition du direct ne change pas.");
+    toast(xi ? "Plan approved: the live match starts with the agent's XI."
+      : "Plan approved. Some starters are not in the displayed squad: the live lineup does not change.");
   }
 }
 
-/** État du plan lu sur le serveur. 404 : le plan n'existe plus (base recréée, backend redémarré). */
+/** Plan state read from the server. 404: the plan no longer exists (database recreated, backend restarted). */
 function syncPlanState(res, id) {
   const { lg } = LG;
   if (lg.run?.plan_id !== id) return;
   if (res.status === 404) {
     Object.assign(lg, { run: null, state: null, status: "idle", decisionError: "" });
-    toast("Le plan précédent n'existe plus sur le serveur. Relancez l'agent.");
+    toast("The previous plan no longer exists on the server. Run the agent again.");
   } else if (res.ok && res.data.state && res.data.state !== lg.state) {
     lg.state = res.data.state;
     if (lg.state === "approved") applyApproved(true);
@@ -836,7 +836,7 @@ function renderLG() {
   const running = lg.status === "running";
   const run = $("#lg-run");
   run.disabled = running;
-  run.textContent = running ? "Calcul en cours…" : hasPlan() ? "Recalculer le plan" : "Calculer le plan";
+  run.textContent = running ? "Computing…" : hasPlan() ? "Recompute plan" : "Compute plan";
   $("#lg-question").disabled = running;
   setHTML(status, LG.statusHTML());
   renderLGClock();
@@ -846,7 +846,7 @@ function renderLG() {
   decide.querySelectorAll("button, input").forEach((b) => { b.disabled = lg.deciding; });
 }
 
-// Le temps écoulé reste hors de la zone annoncée aux lecteurs d'écran : il change chaque seconde.
+// Elapsed time stays outside the region announced to screen readers: it changes every second.
 function renderLGClock() {
   const el = $("#lg-elapsed");
   if (!el) return;
@@ -870,10 +870,10 @@ async function runAgent() {
     state.xiView = "agent";
     const comment = $("#lg-comment");
     if (comment) comment.value = "";
-    toast("Plan de l'agent prêt : il attend votre décision.");
+    toast("Agent plan ready: awaiting your decision.");
   } else {
-    Object.assign(lg, { status: lg.run ? "done" : "error", error: res.error || "réponse inattendue du serveur" });
-    if (lg.run) toast(`Nouveau run impossible (${lg.error}). Le plan précédent reste affiché.`);
+    Object.assign(lg, { status: lg.run ? "done" : "error", error: res.error || "unexpected server response" });
+    if (lg.run) toast(`New run failed (${lg.error}). The previous plan stays on screen.`);
   }
   refresh(true);
 }
@@ -887,13 +887,13 @@ async function decideAgent(action) {
   const id = lg.run.plan_id;
   const res = await decidePlan(id, action, $("#lg-comment")?.value.trim() || "");
   lg.deciding = false;
-  if (lg.run?.plan_id !== id) { refresh(true); return; }   // un autre plan est arrivé entre-temps
+  if (lg.run?.plan_id !== id) { refresh(true); return; }   // another plan arrived in the meantime
   if (res.ok) {
     lg.state = res.data.state || (action === "approve" ? "approved" : "rejected");
     const comment = $("#lg-comment");
     if (comment) comment.value = "";
     if (lg.state === "approved") applyApproved(true);
-    else toast("Plan rejeté : rien n'est appliqué.");
+    else toast("Plan rejected: nothing is applied.");
   } else if (res.status === 409) {
     const cur = await getPlan(id);
     if (lg.run?.plan_id !== id) { refresh(true); return; }
@@ -901,12 +901,12 @@ async function decideAgent(action) {
       lg.state = cur.data.state;
       if (lg.state === "approved") applyApproved(false);
     }
-    lg.decisionError = `Ce plan a déjà été décidé (${STATE_FR[lg.state] || lg.state}) : une décision est définitive.`;
+    lg.decisionError = `This plan has already been decided (${STATE_LABEL[lg.state] || lg.state}): a decision is final.`;
   } else if (res.status === 404) {
     syncPlanState(res, id);
     return;
   } else {
-    lg.decisionError = `La décision n'a pas été enregistrée (${res.error}). Réessayez.`;
+    lg.decisionError = `The decision was not saved (${res.error}). Try again.`;
   }
   LG.save();
   refresh(true);
@@ -929,26 +929,26 @@ function renderPrematch() {
   });
   box.setAttribute("aria-labelledby", `xi-tab-${state.xiView}`);
   setHTML($("#xi-legend"), agentView
-    ? `<span><i class="sw ok"></i>Risque vert · 90 min</span><span><i class="sw watch"></i>Vigilance · 70 min</span>
-       <span><i class="sw out"></i>Repos</span><span>Anneau : minutes prévues</span>`
-    : `<span><i class="sw ok"></i>Forme ≥ 75</span><span><i class="sw watch"></i>60 à 74</span>
-       <span><i class="sw out"></i>Sous 60</span>`);
+    ? `<span><i class="sw ok"></i>Green risk · 90 min</span><span><i class="sw watch"></i>Watch · 70 min</span>
+       <span><i class="sw out"></i>Rest</span><span>Ring: planned minutes</span>`
+    : `<span><i class="sw ok"></i>Form ≥ 75</span><span><i class="sw watch"></i>60 to 74</span>
+       <span><i class="sw out"></i>Below 60</span>`);
   const rMeta = $("#roster-meta");
-  if (rMeta) rMeta.textContent = agentView ? "Plan proposé · forme du matin" : "Composition actuelle · forme du matin";
+  if (rMeta) rMeta.textContent = agentView ? "Proposed plan · morning form" : "Current lineup · morning form";
   renderLG();
 
   setHTML(box, agentView ? lineupSVG(LG.pitchPlayers(LG.lg.run.plan.lineup)) : lineupSVG(current.map((n, i) => {
     const p = M.byN[n], slot = M.FORMATION[i];
-    const off = p.pos !== slot.pos ? ` (${p.pos})` : "";
+    const off = p.pos !== slot.pos ? ` (${M.posShort(p.pos)})` : "";
     return {
       n, x: slot.slot[0], y: slot.slot[1], forme: p.forme, level: formeLevel(p.forme),
       changed: false,
-      label: `${slot.pos}${off} · ${p.forme}`,
-      aria: `${p.name}, ${M.POS_LABEL[slot.pos]}, forme ${p.forme}`,
+      label: `${M.posShort(slot.pos)}${off} · ${p.forme}`,
+      aria: `${p.name}, ${M.POS_LABEL[slot.pos]}, form ${p.forme}`,
     };
   })));
 
-  // Effectif complet, synchronisé avec l'onglet affiché (Plan ou Actuelle)
+  // Full squad, in sync with the displayed tab (Plan or Current)
   const agentNs = agentView ? LG.agentPitch(LG.lg.run.plan.lineup).filter((s) => s.p).map((s) => s.p.n) : null;
   const inShown = new Set(agentView ? agentNs : current);
   const inBase = new Set(current);
@@ -958,16 +958,16 @@ function renderPrematch() {
     return `<li class="res-group">${LINE_NAME[line]}</li>` + ps.map((p) => {
       const entering = agentView && inShown.has(p.n) && !inBase.has(p.n);
       const leaving = agentView && inBase.has(p.n) && !inShown.has(p.n);
-      const badge = entering ? `<span class="chip ok">Entre</span>`
-        : leaving ? `<span class="chip out">Sort</span>` : "";
-      const roleTxt = inShown.has(p.n) ? "titulaire" : "banc";
+      const badge = entering ? `<span class="chip ok">In</span>`
+        : leaving ? `<span class="chip out">Out</span>` : "";
+      const roleTxt = inShown.has(p.n) ? "starter" : "bench";
       const risk = M.injuryRisk(p).level;
       const lvl = formeLevel(p.forme);
       return `<li>
-        <a class="res-row ${lvl}${inShown.has(p.n) ? "" : " is-bench"}" href="#/joueuse/${p.n}" data-focus="ro-${p.n}">
+        <a class="res-row ${lvl}${inShown.has(p.n) ? "" : " is-bench"}" href="#/player/${p.n}" data-focus="ro-${p.n}">
           <span class="res-num">${p.n}</span>
           ${avatar(p.n, entering ? "in" : leaving ? "out" : "home", 30)}
-          <span class="who"><b>${esc(p.name)}</b><small>${p.pos} · ${roleTxt}</small></span>
+          <span class="who"><b>${esc(p.name)}</b><small>${M.posShort(p.pos)} · ${roleTxt}</small></span>
           <span class="meter"><span class="bar ${lvl}" style="--v:${p.forme}"><i></i></span>${RISK_TEXT[risk] ? `<small class="risk ${risk}">${RISK_TEXT[risk]}</small>` : ""}</span>
           <span class="val">${p.forme}</span>
           ${badge}
@@ -982,28 +982,28 @@ function renderPrematch() {
   });
 }
 
-// ---------------------------------------------------------------- dialogue « Détails »
+// ---------------------------------------------------------------- "Details" dialog
 function openWhy(reco) {
   const tr = M.traceFor(reco);
   $("#why-body").innerHTML = `
     <header class="why-head">
-      <h2 id="why-title">Pourquoi sortir la n°${reco.out.n} à la ${reco.minute}e ?</h2>
-      <p class="meta">Relais conseillé : n°${reco.in.n} · ${esc(M.POS_LABEL[reco.out.pos])}</p>
+      <h2 id="why-title">Why take #${reco.out.n} off at ${reco.minute}'?</h2>
+      <p class="meta">Suggested replacement: #${reco.in.n} · ${esc(M.POS_LABEL[reco.out.pos])}</p>
     </header>
     <div class="why-summary">
       <p>${esc(reco.reason)}</p>
-      <p>La tendance sur les 10 dernières minutes et l'élévation cardiaque confirment une baisse d'intensité individuelle, indépendante du rythme collectif.</p>
+      <p>The trend over the last 10 minutes and the rise in heart rate confirm a drop in individual intensity, independent of the team's tempo.</p>
     </div>
     <details class="why-tech">
-      <summary>Journal d'analyse &amp; trace technique (${tr.latency.replace(".", ",")} s)</summary>
+      <summary>Analysis log &amp; technical trace (${tr.latency} s)</summary>
       <div class="why-tech-body">
         <ol class="steps">${tr.steps.map((s) => `
           <li><div class="step-head"><b>${esc(s.agent)}</b><span class="model">${esc(s.model)}</span></div>
             ${s.text ? `<p>${esc(s.text)}</p>` : ""}${s.code ? `<pre><code>${esc(s.code)}</code></pre>` : ""}</li>`).join("")}
         </ol>
-        <p class="why-foot">Exécution ${esc(tr.id)} · ${tr.cost.replace(".", ",")} € · ${LIVE_API && reco.trace_url
-          ? `<a href="${esc(reco.trace_url)}" target="_blank" rel="noopener">Ouvrir dans Langfuse</a>`
-          : `Données de démonstration (lien Langfuse disponible avec <code>?api</code>).`}</p>
+        <p class="why-foot">Run ${esc(tr.id)} · €${tr.cost} · ${LIVE_API && reco.trace_url
+          ? `<a href="${esc(reco.trace_url)}" target="_blank" rel="noopener">Open in Langfuse</a>`
+          : `Demo data (Langfuse link available with <code>?api</code>).`}</p>
       </div>
     </details>`;
   $("#why").showModal();
@@ -1023,20 +1023,20 @@ function toast(text) {
 async function decide(reco, decision) {
   const m = state.snap.minute;
   if (decision === "accept") {
-    // Valider en revenant en arrière réécrit la suite du match : on oublie ce qui venait après.
+    // Confirming after seeking back rewrites the rest of the match: forget what came after.
     state.subs = state.subs.filter((s) => s.minute <= m && s.out !== reco.out.n && s.in !== reco.in.n);
     state.subs.push({ out: reco.out.n, in: reco.in.n, minute: m });
     state.decisions = state.decisions.filter((d) => d.minute <= m);
-    toast(`Changement validé : la n°${reco.out.n} sort, la n°${reco.in.n} entre (${m}e).`);
+    toast(`Substitution confirmed: #${reco.out.n} off, #${reco.in.n} on (${m}').`);
   } else {
     state.snoozed.set(reco.out.n, { from: m, until: m + SNOOZE_MIN });
-    toast(`Alerte sur la n°${reco.out.n} ignorée pendant ${SNOOZE_MIN} min.`);
+    toast(`Alert on #${reco.out.n} snoozed for ${SNOOZE_MIN} min.`);
   }
   state.decisions.push({ minute: m, out: reco.out.n, in: reco.in.n, decision });
   state.pinned = null;
   refresh(true);
   const res = await sendFeedback(reco, decision);
-  if (!res.ok) toast("La décision n'a pas pu être envoyée au backend. Elle reste affichée ici.");
+  if (!res.ok) toast("The decision could not be sent to the backend. It is still shown here.");
 }
 
 document.addEventListener("click", (e) => {
@@ -1044,7 +1044,7 @@ document.addEventListener("click", (e) => {
   if (act) {
     const { act: a, out } = act.dataset;
     if (a === "accept" || a === "snooze") {
-      // Le 2e clic d'un double-clic tomberait sur la carte suivante : on l'ignore.
+      // The 2nd click of a double-click would land on the next card: ignore it.
       if (e.detail > 1 || performance.now() < decideLockUntil) return;
       const r = findReco(out);
       if (r) { decideLockUntil = performance.now() + LOCK_MS; decide(r, a); }
@@ -1059,7 +1059,7 @@ document.addEventListener("click", (e) => {
       const n = Number(act.dataset.n);
       state.starred.has(n) ? state.starred.delete(n) : state.starred.add(n);
       act.setAttribute("aria-pressed", String(state.starred.has(n)));
-      act.textContent = state.starred.has(n) ? "★ Surveillé" : "☆ Surveiller";
+      act.textContent = state.starred.has(n) ? "★ Watched" : "☆ Watch";
     }
     return;
   }
@@ -1084,7 +1084,7 @@ document.addEventListener("click", (e) => {
   }
 });
 
-// Menu réglages (état des services)
+// Settings menu (service status)
 const gear = $("#gear"), menu = $("#gear-menu");
 function setMenu(open) { menu.hidden = !open; gear.setAttribute("aria-expanded", String(open)); }
 gear.addEventListener("click", () => setMenu(menu.hidden));
@@ -1137,7 +1137,7 @@ $("#restart").addEventListener("click", () => {
   refresh(true);
 });
 
-// Garde le focus clavier sur l'élément équivalent après un rafraîchissement.
+// Keeps keyboard focus on the equivalent element after a refresh.
 function keepFocus(fn) {
   const a = document.activeElement;
   const key = a && a.dataset && (a.dataset.focus || (a.dataset.act && `${a.dataset.act}`) || (a.dataset.tab && `tab-${a.dataset.tab}`));
@@ -1148,17 +1148,18 @@ function keepFocus(fn) {
   if (next) next.focus();
 }
 
-// ---------------------------------------------------------------- routage et boucle
+// ---------------------------------------------------------------- routing and loop
+// The former French routes (#/joueuse, #/effectif, #/avant-match) are still accepted.
 function parseRoute() {
   if (location.hash && !location.hash.startsWith("#/")) return state.route;
   const [v, arg] = location.hash.replace(/^#\/?/, "").split("/");
-  if (v === "joueuse" && arg) {
+  if ((v === "player" || v === "joueuse") && arg) {
     let raw = arg;
-    try { raw = decodeURIComponent(arg); } catch { /* garde le segment tel quel */ }
+    try { raw = decodeURIComponent(arg); } catch { /* keep the segment as is */ }
     return { view: "player", n: Number(arg), raw };
   }
-  if (v === "effectif") return { view: "squad" };
-  if (v === "avant-match") return { view: "prematch" };
+  if (v === "squad" || v === "effectif") return { view: "squad" };
+  if (v === "prematch" || v === "avant-match") return { view: "prematch" };
   return { view: "match" };
 }
 
@@ -1198,8 +1199,8 @@ function refresh(force = false) {
   fresh.forEach((r) => state.announced.add(key(r)));
   if (fresh.length) {
     const r = fresh[0];
-    const more = fresh.length > 1 ? ` ${fresh.length - 1} autre${fresh.length > 2 ? "s" : ""} alerte${fresh.length > 2 ? "s" : ""}.` : "";
-    $("#announce").textContent = `Alerte : n°${r.out.n}, ${M.etaPhrase(r.eta).toLowerCase()}. Changement conseillé avec la n°${r.in.n}.${more}`;
+    const more = fresh.length > 1 ? ` ${fresh.length - 1} more alert${fresh.length > 2 ? "s" : ""}.` : "";
+    $("#announce").textContent = `Alert: #${r.out.n}, ${M.etaPhrase(r.eta).toLowerCase()}. Suggested substitution with #${r.in.n}.${more}`;
   }
   const v = state.route.view;
   if (v === "match") updateMatch();
@@ -1226,15 +1227,15 @@ function frame(now) {
   step(now);
   requestAnimationFrame(frame);
 }
-// Relais quand le navigateur suspend requestAnimationFrame (vue intégrée, onglet en arrière-plan).
+// Fallback when the browser suspends requestAnimationFrame (embedded view, background tab).
 setInterval(() => { if (performance.now() - lastFrame > 200) step(performance.now()); }, 40);
 
 async function services() {
   const res = await checkServices();
-  $("#services").innerHTML = res.map((s) => `<li class="${s.ok ? "up" : "down"}"><i></i>${s.label}<span>${s.ok ? "joignable" : "injoignable"}</span></li>`).join("");
+  $("#services").innerHTML = res.map((s) => `<li class="${s.ok ? "up" : "down"}"><i></i>${s.label}<span>${s.ok ? "reachable" : "unreachable"}</span></li>`).join("");
   const allUp = res.every((s) => s.ok);
   const cls = allUp ? "ok" : (LIVE_API ? "down" : "demo");
-  const text = allUp ? "Services OK" : (LIVE_API ? "Hors ligne" : "Mode démo");
+  const text = allUp ? "Services OK" : (LIVE_API ? "Offline" : "Demo mode");
   const sys = $("#sys");
   if (sys) {
     sys.className = `sys ${cls}`;
@@ -1243,13 +1244,13 @@ async function services() {
   const dot = $(".dot-ok", gear);
   if (dot) dot.className = `dot-ok ${cls}`;
   $("#mode-note").textContent = (LIVE_API
-    ? "Les décisions du staff sont envoyées au backend."
-    : "Interface sur données simulées. Ajoutez ?api à l'adresse pour envoyer les décisions au backend.")
-    + (realMatch() ? " Suivi positions : Metrica Sports (données anonymisées)." : "");
+    ? "Staff decisions are sent to the backend."
+    : "Interface running on simulated data. Add ?api to the URL to send decisions to the backend.")
+    + (realMatch() ? " Position tracking: Metrica Sports (anonymised data)." : "");
 }
 
 M.useRealMatch(await loadMatch());
-// Dernier plan Load Guard de la session : on reprend son état réel (un autre poste a pu décider).
+// Last Load Guard plan of the session: pick up its real state (another device may have decided).
 LG.restore();
 if (LG.lg.run) {
   state.xiView = "agent";

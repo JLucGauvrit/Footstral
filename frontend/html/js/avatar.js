@@ -1,4 +1,4 @@
-// Portrait joueur : photo locale dans img/players/<n>.jpg avec repli SVG si indisponible.
+// Player portrait: local photo in img/players/<n>.jpg with an SVG fallback when unavailable.
 const KIT = { home: "#249661", out: "#e5484d", in: "#249661" };
 
 export function avatar(n, kind = "home", size = 36) {
