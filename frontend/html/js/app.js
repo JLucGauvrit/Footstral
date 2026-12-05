@@ -3,6 +3,7 @@ import { seriesChart, sparkline } from "./charts.js";
 import { pitchSVG } from "./pitch.js";
 import { avatar } from "./avatar.js";
 import { sendFeedback, checkServices, LIVE_API } from "./api.js";
+import { loadMatch, realMatch } from "./match.js";
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -26,7 +27,7 @@ let decideLockUntil = 0;
 const state = {
   clock: 50 * 60,          // secondes de match ; la démo démarre à la 50e
   playing: false,
-  speed: 30,
+  speed: 10,
   subs: [],                // { out, in, minute }
   snoozed: new Map(),      // n° -> { from, until } : fenêtre où l'alerte est ignorée
   pinned: null,            // n° de la joueuse affichée sur la carte de changement
@@ -50,16 +51,17 @@ function snapshot(minute) {
 }
 const minuteNow = () => Math.min(M.MATCH_MINUTES, Math.floor(state.clock / 60));
 
-function score(minute) {
+// À la seconde près : le score change quand le ballon entre dans le but sur le terrain.
+function score(seconds) {
   const s = { home: 0, away: 0 };
-  M.GOALS.filter((g) => g.minute <= minute).forEach((g) => { s[g.side] += 1; });
+  M.GOALS.filter((g) => (g.time ?? g.minute * 60) <= seconds).forEach((g) => { s[g.side] += 1; });
   return s;
 }
 
 // ---------------------------------------------------------------- bandeau
 function renderTop() {
   const m = state.snap.minute;
-  const sc = score(m);
+  const sc = score(state.clock);
   setHTML($("#score"), `
     <span class="team">${M.TEAMS.home.short}</span>
     <span class="goals">${sc.home}<i>-</i>${sc.away}</span>
@@ -67,6 +69,7 @@ function renderTop() {
     <span class="minute">${m}'</span>`);
   const alerts = state.snap.recos.length;
   const bell = $("#bell");
+  if (!bell) return;
   bell.setAttribute("aria-label", alerts ? `${alerts} alerte${alerts > 1 ? "s" : ""} de changement` : "Aucune alerte");
   const badge = $(".badge", bell);
   badge.hidden = !alerts;
@@ -189,13 +192,14 @@ function mountMatch() {
   $("#view").innerHTML = `
     <div class="match-grid">
       <section class="panel pitch-panel">
-        <header class="panel-head"><h2>Terrain</h2><span class="meta">Positions GPS rejouées · cliquez une joueuse pour sa fiche</span></header>
+        <header class="panel-head"><h2>Terrain</h2><span class="meta">${realMatch() ? "Vrai match rejoué" : "Positions simulées"} · cliquez une joueuse pour sa fiche</span></header>
         <div id="pitch" class="pitch-box"></div>
         <p class="legend">
           <span><i class="sw ok"></i>Réserve correcte</span>
           <span><i class="sw watch"></i>À surveiller</span>
           <span><i class="sw out"></i>À sortir</span>
           <span><i class="sw opp"></i>Adversaire</span>
+          ${realMatch() ? `<span class="source">Suivi : Metrica Sports, données d'exemple anonymisées</span>` : ""}
         </p>
       </section>
       <div class="side">
@@ -524,7 +528,7 @@ document.querySelectorAll("[data-speed]").forEach((b) => b.addEventListener("cli
   state.speed = Number(b.dataset.speed);
   renderReplayControls();
 }));
-$("#seek").addEventListener("input", (e) => { state.clock = Number(e.target.value); renderClock(); refresh(); });
+$("#seek").addEventListener("input", (e) => { state.clock = Number(e.target.value); renderClock(); refresh(); renderTop(); });
 $("#seek").addEventListener("pointerdown", () => { seeking = true; });
 document.addEventListener("pointerdown", (e) => { pointerHeld = !!e.target.closest("#view"); }, true);
 for (const t of ["pointerup", "pointercancel"]) {
@@ -605,17 +609,24 @@ function refresh(force = false) {
 
 let last = performance.now();
 let lastDraw = 0;
-function frame(now) {
-  const dt = Math.min(0.25, (now - last) / 1000);
+let lastFrame = 0;
+function step(now) {
+  const dt = Math.min(0.25, Math.max(0, now - last) / 1000);
   last = now;
   if (state.playing) {
     state.clock = Math.min(state.clock + dt * state.speed, M.MATCH_MINUTES * 60);
     if (state.clock >= M.MATCH_MINUTES * 60) { state.playing = false; renderReplayControls(); }
     refresh();
   }
-  if (now - lastDraw > 66) { lastDraw = now; drawPitch(); renderClock(); }
+  if (now - lastDraw > 30) { lastDraw = now; drawPitch(); renderClock(); if (state.snap) renderTop(); }
+}
+function frame(now) {
+  lastFrame = performance.now();
+  step(now);
   requestAnimationFrame(frame);
 }
+// Relais quand le navigateur suspend requestAnimationFrame (vue intégrée, onglet en arrière-plan).
+setInterval(() => { if (performance.now() - lastFrame > 200) step(performance.now()); }, 40);
 
 async function services() {
   const res = await checkServices();
@@ -633,6 +644,7 @@ async function services() {
     : "Interface sur données simulées. Ajoutez ?api à l'adresse pour envoyer les décisions au backend.";
 }
 
+M.useRealMatch(await loadMatch());
 $("#seek").max = M.MATCH_MINUTES * 60;
 window.addEventListener("hashchange", mount);
 mount();

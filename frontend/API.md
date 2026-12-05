@@ -82,3 +82,9 @@ Sortie de l'agent (orchestrateur Mistral Large 4). Une entrée par changement co
 
 ### Déjà existantes (bandeau d'état)
 `GET /api/health`, `GET /api/clickhouse/ping`, `GET /api/langfuse/ping`.
+
+## Positions sur le terrain (vrai match rejoué)
+Le terrain rejoue un vrai match : **Metrica Sports, données d'exemple, match 2** (anonymisé, libre d'usage en citant la source, https://github.com/metrica-sports/sample-data).
+`frontend/tools/build_match.py` le convertit en `frontend/html/data/match.bin` + `match.json` (5 images/s, notre équipe attaque toujours vers x = 105, durée 94 min, score final 3-2 avec les vrais buts).
+Les 11 pistes de « Home » sont attribuées aux postes de notre 4-3-3 ; une remplaçante reprend la piste du poste de la joueuse qu'elle remplace.
+Quand le backend fournira `position` dans `/state`, il suffira de remplacer `homePosition` / `awayPositions` / `ballAt` de `js/mock.js`.

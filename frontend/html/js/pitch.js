@@ -1,5 +1,5 @@
 // Terrain vu de dessus (105 × 68 m). La joueuse « focalisée » (survolée, sinon la plus
-// entamée) est mise en avant : halo, étiquette et liens vers ses partenaires proches.
+// entamée) est mise en avant : halo et étiquette.
 import { ballAt, homePosition, awayPositions } from "./mock.js";
 
 const STRIPES = Array.from({ length: 10 }, (_, i) =>
@@ -31,38 +31,29 @@ const f2 = (v) => v.toFixed(2);
 export function pitchSVG(states, t, focusN) {
   let s = `<svg viewBox="-4 -4 113 76" class="pitch" role="img" aria-label="Positions des joueuses sur le terrain">${MARKINGS}`;
   for (const [x, y] of awayPositions(t)) {
-    s += `<circle class="opp" cx="${f2(x)}" cy="${f2(y)}" r="1.35"/>`;
+    s += `<circle class="opp" cx="${f2(x)}" cy="${f2(y)}" r="1.5"/>`;
   }
   const pos = states.map((st) => ({ st, p: homePosition(st, t) }));
   const focus = pos.find((o) => o.st.player.n === focusN);
-
-  if (focus) {
-    const near = pos.filter((o) => o !== focus)
-      .map((o) => ({ o, d: Math.hypot(o.p[0] - focus.p[0], o.p[1] - focus.p[1]) }))
-      .sort((a, b) => a.d - b.d).slice(0, 4);
-    for (const { o } of near) {
-      s += `<line class="link" x1="${f2(focus.p[0])}" y1="${f2(focus.p[1])}" x2="${f2(o.p[0])}" y2="${f2(o.p[1])}"/>`;
-    }
-  }
 
   for (const { st, p: [x, y] } of pos) {
     const fresh = st.status === "ok" && st.reserve >= 85 ? " fresh" : "";
     const isFocus = focus && focus.st === st;
     s += `<g class="pl ${st.status}${fresh}${isFocus ? " focus" : ""}" data-n="${st.player.n}">`;
     if (isFocus) {
-      s += `<circle class="aura" cx="${f2(x)}" cy="${f2(y)}" r="4.6" filter="url(#glow)"/>`;
-      s += `<circle class="ring2" cx="${f2(x)}" cy="${f2(y)}" r="3.9"/>`;
+      s += `<circle class="aura" cx="${f2(x)}" cy="${f2(y)}" r="3.7" filter="url(#glow)"/>`;
+      s += `<circle class="ring2" cx="${f2(x)}" cy="${f2(y)}" r="3.15"/>`;
     }
-    s += `<circle class="ring" cx="${f2(x)}" cy="${f2(y)}" r="3.25"/>`;
-    s += `<circle class="dot" cx="${f2(x)}" cy="${f2(y)}" r="2.55"/>`;
-    s += `<text class="num" x="${f2(x)}" y="${f2(y + 0.85)}">${st.player.n}</text></g>`;
+    s += `<circle class="ring" cx="${f2(x)}" cy="${f2(y)}" r="2.55"/>`;
+    s += `<circle class="dot" cx="${f2(x)}" cy="${f2(y)}" r="2"/>`;
+    s += `<text class="num" x="${f2(x)}" y="${f2(y + 0.7)}">${st.player.n}</text></g>`;
   }
 
   if (focus) {
     const [x, y] = focus.p;
     const w = 15.5, h = 5.2;
-    const left = x - w - 5 > -3;              // étiquette à gauche si la place le permet
-    const bx = left ? x - w - 5 : x + 5;
+    const left = x - w - 4 > -3;              // étiquette à gauche si la place le permet
+    const bx = left ? x - w - 4 : x + 4;
     const by = y - h / 2;
     s += `<g class="callout"><rect x="${f2(bx)}" y="${f2(by)}" width="${w}" height="${h}" rx="1"/>`;
     s += `<path d="M${f2(bx + w / 2 - 1.1)} ${f2(by + h)} L${f2(bx + w / 2)} ${f2(by + h + 1.2)} L${f2(bx + w / 2 + 1.1)} ${f2(by + h)} Z"/>`;

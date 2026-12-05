@@ -1,35 +1,42 @@
 <!doctype html>
 <html lang="fr">
+
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Footstral · banc de touche</title>
-  <meta name="description" content="Réserve des joueuses en direct et changements conseillés avant le coup de moins bien.">
+  <meta name="description"
+    content="Réserve des joueuses en direct et changements conseillés avant le coup de moins bien.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow+Semi+Condensed:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link
+    href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow+Semi+Condensed:wght@400;500;600;700&display=swap"
+    rel="stylesheet">
   <link rel="stylesheet" href="style.css">
 </head>
+
 <body>
   <a class="skip" href="#view">Aller au contenu</a>
   <header class="topbar">
     <div class="top-left">
       <a class="brand" href="#/match">FOOT<span>STRAL</span></a>
       <nav class="nav" aria-label="Écrans">
-        <a class="pill live" href="#/match" data-nav="match"><i class="rec" aria-hidden="true"></i>Direct</a>
         <a class="pill" href="#/effectif" data-nav="squad">Effectif</a>
       </nav>
     </div>
     <div id="score" class="scorebox" aria-label="Score"></div>
     <div class="top-right">
-      <a id="bell" class="icon-btn" href="#/match" aria-label="Alertes">
-        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M12 3a5 5 0 0 0-5 5v3.2c0 .9-.3 1.8-.9 2.5L5 15h14l-1.1-1.3a3.9 3.9 0 0 1-.9-2.5V8a5 5 0 0 0-5-5Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M10 18a2 2 0 0 0 4 0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
-        <span class="badge" hidden></span>
-      </a>
       <span id="sys" class="sys"><i></i><span>Vérification…</span></span>
       <div class="gear-wrap">
-        <button id="gear" class="icon-btn" aria-expanded="false" aria-controls="gear-menu" aria-label="Réglages et état des services">
-          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M12 8.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8Z" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M19.4 13.5a7.7 7.7 0 0 0 0-3l2-1.5-2-3.4-2.3.9a7.6 7.6 0 0 0-2.6-1.5L14.1 2.6h-4.2l-.4 2.4a7.6 7.6 0 0 0-2.6 1.5l-2.3-.9-2 3.4 2 1.5a7.7 7.7 0 0 0 0 3l-2 1.5 2 3.4 2.3-.9a7.6 7.6 0 0 0 2.6 1.5l.4 2.4h4.2l.4-2.4a7.6 7.6 0 0 0 2.6-1.5l2.3.9 2-3.4-2-1.5Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+        <button id="gear" class="icon-btn" aria-expanded="false" aria-controls="gear-menu"
+          aria-label="Réglages et état des services">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+            <path d="M12 8.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8Z" fill="none" stroke="currentColor"
+              stroke-width="1.6" />
+            <path
+              d="M19.4 13.5a7.7 7.7 0 0 0 0-3l2-1.5-2-3.4-2.3.9a7.6 7.6 0 0 0-2.6-1.5L14.1 2.6h-4.2l-.4 2.4a7.6 7.6 0 0 0-2.6 1.5l-2.3-.9-2 3.4 2 1.5a7.7 7.7 0 0 0 0 3l-2 1.5 2 3.4 2.3-.9a7.6 7.6 0 0 0 2.6 1.5l.4 2.4h4.2l.4-2.4a7.6 7.6 0 0 0 2.6-1.5l2.3.9 2-3.4-2-1.5Z"
+              fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" />
+          </svg>
           <span class="dot-ok" aria-hidden="true"></span>
         </button>
         <div id="gear-menu" class="menu" hidden>
@@ -53,6 +60,7 @@
       </label>
     </div>
     <div class="speeds" role="group" aria-label="Vitesse de lecture">
+      <button class="btn box" data-speed="1" title="Temps réel">x1</button>
       <button class="btn box" data-speed="10">x10</button>
       <button class="btn box" data-speed="30">x30</button>
       <button class="btn box" data-speed="60">x60</button>
@@ -70,4 +78,5 @@
 
   <script type="module" src="js/app.js"></script>
 </body>
+
 </html>

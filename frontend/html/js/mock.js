@@ -1,9 +1,11 @@
 // Données de démonstration, déterministes (même graine = même match).
 // Les formes des objets suivent frontend/API.md : le backend pourra les
 // renvoyer à l'identique pour remplacer ce module.
+// Positions et buts : vrai match (js/match.js) dès qu'il est chargé, sinon simulation.
+import { realMatch, homeAt, awayAt, ballAtReal } from "./match.js";
 
 export const THRESHOLD = 60;        // réserve (%) sous laquelle on conseille de sortir la joueuse
-export const MATCH_MINUTES = 95;
+export let MATCH_MINUTES = 95;      // remplacé par la durée du vrai match
 export const HORIZON = 20;          // minutes prévues par « Timestral »
 export const MAX_SUBS = 5;          // changements autorisés par match
 export const TEAMS = {
@@ -15,6 +17,13 @@ export const GOALS = [
   { minute: 51, side: "away" },
   { minute: 78, side: "home" },
 ];
+
+/** Bascule sur le vrai match : sa durée et ses buts remplacent ceux de la simulation. */
+export function useRealMatch(meta) {
+  if (!meta) return;
+  MATCH_MINUTES = Math.floor(meta.duration / 60);
+  GOALS.splice(0, GOALS.length, ...meta.goals.map((g) => ({ minute: g.minute, time: g.time, side: g.side })));
+}
 
 // ---------------------------------------------------------------- aléa stable
 function hash(a, b) {
@@ -105,6 +114,7 @@ export const PLAYERS = [
 ];
 export const byN = Object.fromEntries(PLAYERS.map((p) => [p.n, p]));
 const SLOT = Object.fromEntries(STARTERS.map((s) => [s.n, s.slot]));
+const SLOT_INDEX = new Map(STARTERS.map((s, i) => [s.slot, i]));   // la remplaçante reprend le poste
 
 // ---------------------------------------------------------------- séries en match
 /** Réserve (% de l'intensité habituelle) après `played` minutes de jeu. */
@@ -190,6 +200,7 @@ export function playerState(entry, minute) {
 
 // ---------------------------------------------------------------- positions
 export function ballAt(t) {
+  if (realMatch()) return ballAtReal(t * 60);
   return [
     clamp(52.5 + 44 * (smooth(101, t * 1.1) - 0.5) * 2, 3, 102),
     clamp(34 + 30 * (smooth(202, t * 1.4) - 0.5) * 2, 3, 65),
@@ -202,9 +213,14 @@ function moveFrom(slot, seed, t, keeper) {
   return [clamp(slot[0] + (bx - 52.5) * f + wob(1), 1, 104), clamp(slot[1] + (by - 34) * (f * 0.6) + wob(2), 1, 67)];
 }
 export function homePosition(entry, t) {
+  if (realMatch()) {
+    const p = homeAt(SLOT_INDEX.get(entry.slot), t * 60);
+    if (p) return p;
+  }
   return moveFrom(entry.slot, entry.player.n, t, entry.player.pos === "GB");
 }
 export function awayPositions(t) {
+  if (realMatch()) return awayAt(t * 60);
   return OPP_SLOTS.map((slot, i) => moveFrom(slot, 100 + i, t, i === 0));
 }
 
