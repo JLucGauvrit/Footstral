@@ -30,19 +30,24 @@ def load_checkpoint(checkpoint):
 
 @func([STRING, STRING, INT64], STRING)
 def timestral_forecast(checkpoint, context_json, steps):
-    context = np.asarray(json.loads(context_json), dtype=np.float32)[None, :, :]
+    series = json.loads(context_json)
+    context = np.asarray(list(series.values()), dtype=np.float32)[None, :, :]
     result = load_checkpoint(checkpoint).forecast(context, prediction_length=steps)
     return json.dumps({
         target: {
             key: result.quantile(q)[0, i].clamp_min(0).tolist() for key, q in QUANTILES
-        } for i, target in enumerate(TARGETS)
+        } for i, target in enumerate(series)
     }, allow_nan=False)
 
 
 def forecast(connection, checkpoint, history, steps):
-    context = [[getattr(window, target) for window in history] for target in TARGETS]
-    if not all(any(value is not None for value in channel) for channel in context):
-        raise ValueError("La FC et la distance doivent chacune avoir un historique observable.")
+    context = {target: [getattr(window, target) for window in history] for target in TARGETS}
+    return forecast_targets(connection, checkpoint, context, steps)
+
+
+def forecast_targets(connection, checkpoint, context, steps):
+    if not context or not all(any(value is not None for value in channel) for channel in context.values()):
+        raise ValueError("Chaque série doit avoir un historique observable.")
     load_checkpoint(checkpoint)
     start = perf_counter()
     result = connection.query(

@@ -7,7 +7,7 @@ from pathlib import Path
 from threading import Lock
 
 from fastapi import APIRouter, HTTPException, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 router = APIRouter(prefix="/api/replay", tags=["SoccerMon"])
@@ -22,6 +22,11 @@ CHECKPOINT = "28M"
 class ForecastRequest(BaseModel):
     sensor_as_of: datetime
     player_id: str | None = None
+
+
+class MetricaForecastRequest(BaseModel):
+    slot: int = Field(ge=0)
+    as_of_s: int = Field(ge=0)
 
 
 @router.post("/forecast")
@@ -94,4 +99,49 @@ def replay_forecast(request: ForecastRequest, response: Response):
             "onset_missing": "correspondance vérifiée avec le match et début de blessure documenté",
             "probability_missing": "événements appariés et calibration sur des matchs réservés",
         },
+    }
+
+
+@router.post("/metrica/forecast")
+def metrica_forecast(request: MetricaForecastRequest, response: Response):
+    data_dir = os.getenv("FOOTSTRAL_METRICA_DATA_DIR")
+    if not data_dir:
+        raise HTTPException(503, "Configurer FOOTSTRAL_METRICA_DATA_DIR avec les données du terrain de Direct.")
+    try:
+        from chdb.session import Session
+
+        from .metrica import distance_history, load_tracking
+        from .replay_forecast import CHECKPOINTS, forecast_targets
+
+        metadata, frames = load_tracking(Path(data_dir).resolve())
+    except Exception as error:
+        logger.exception("Chargement du tracking Metrica impossible")
+        raise HTTPException(503, "Tracking Metrica indisponible ou illisible.") from error
+
+    try:
+        history, stint_start, context_start = distance_history(metadata, frames, request.slot, request.as_of_s)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+
+    steps = HORIZON_S // STEP_S
+    try:
+        with database_lock, Session() as connection:
+            quantiles, latency = forecast_targets(connection, CHECKPOINT, {"distance_m": [row["y"] for row in history]}, steps)
+    except Exception as error:
+        logger.exception("Prévision Metrica indisponible")
+        raise HTTPException(503, "Prévision Metrica indisponible. Vérifier le checkpoint Timestral.") from error
+
+    forecast = [
+        {"x": step * STEP_S, "end_s": request.as_of_s + step * STEP_S,
+         **{q: values[step - 1] for q, values in quantiles["distance_m"].items()}}
+        for step in range(1, steps + 1)
+    ]
+    response.headers["Cache-Control"] = "no-store"
+    return {
+        "source": metadata["source"], "slot": request.slot, "position": metadata["slots"][request.slot],
+        "player_id": None if stint_start else metadata["slotPlayers"][request.slot],
+        "as_of_s": request.as_of_s, "stint_start_s": stint_start, "context_start_s": context_start,
+        "checkpoint": CHECKPOINT, "checkpoint_revision": CHECKPOINTS[CHECKPOINT], "latency_ms": latency,
+        "step_s": STEP_S, "horizon_s": HORIZON_S,
+        "series": {"distance_m": {"history": history[-10:], "forecast": forecast}},
     }

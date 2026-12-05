@@ -45,6 +45,17 @@ curl -sS -X POST http://127.0.0.1:8000/api/replay/forecast \
 - `run_id`, `sensor_as_of`, `checkpoint` et `coach_advice` identifient le calcul et l’avis. Les deux probabilités de blessure et la minute de match restent `null` pour cette séance.
 - En local, si le front et le backend sont servis sur deux origines, utiliser `http://127.0.0.1:8000` comme base API dans le front et définir `FOOTSTRAL_FRONTEND_ORIGIN` avec son origine exacte. Le proxy `/api` existant reste utilisable quand les deux services partagent une origine.
 
+### Direct sur le suivi Metrica
+
+Pour activer `POST /api/replay/metrica/forecast`, pointer `FOOTSTRAL_METRICA_DATA_DIR` vers `frontend/html/data` du front lancé. L’API utilise les mêmes fichiers `match.json` et `match.bin` que le terrain.
+
+```bash
+curl -sS -X POST http://127.0.0.1:8000/api/replay/metrica/forecast \
+  -H 'Content-Type: application/json' --data '{"slot":7,"as_of_s":3000}'
+```
+
+`slot` est l’indice de poste Metrica à partir de zéro. `as_of_s` est l’instant du replay en secondes. Timestral-28M prévoit dix tranches de distance en mètres. L’historique repart après la mi-temps ou le remplacement réel au poste et la route répond `422` tant qu’il manque quatre tranches valides dans le segment courant. `player_id` identifie le titulaire Metrica quand il est connu. Les entrants sont suivis par poste, le binaire du front ne publiant pas leurs identifiants.
+
 ## Démarrage
 
 ```bash
