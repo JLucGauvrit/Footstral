@@ -1,9 +1,9 @@
-// Vrai match rejoué : positions des 22 joueurs et du ballon suivies par Metrica Sports
-// (données d'exemple anonymisées, match 2), réduites à 5 images/s par frontend/tools/build_match.py.
-// Notre équipe attaque toujours vers x = 105.
+// Real match replay: positions of the 22 players and the ball tracked by Metrica Sports
+// (anonymised sample data, game 2), downsampled to 5 frames/s by frontend/tools/build_match.py.
+// Our team always attacks towards x = 105.
 
 let meta = null;
-let data = null;     // Int16Array : [image][entité][x, y] en décimètres
+let data = null;     // Int16Array: [frame][entity][x, y] in decimetres
 let stride = 0;
 
 export async function loadMatch(base = "data/") {
@@ -17,7 +17,7 @@ export async function loadMatch(base = "data/") {
     stride = (m.entities.home + m.entities.away + m.entities.ball) * 2;
     return meta;
   } catch (err) {
-    console.warn("Match réel indisponible, positions simulées.", err);
+    console.warn("Real match unavailable, using simulated positions.", err);
     return null;
   }
 }
@@ -30,7 +30,7 @@ function sample(frame, ent) {
   return x === meta.missing ? null : [x / meta.scale, data[i + 1] / meta.scale];
 }
 
-// Position interpolée entre deux images ; null si l'entité n'est pas sur le terrain.
+// Position interpolated between two frames; null if the entity is not on the pitch.
 function at(ent, seconds) {
   const f = Math.max(0, Math.min(meta.frames - 1, seconds * meta.fps));
   const a = Math.floor(f), b = Math.min(meta.frames - 1, a + 1), u = f - a;
@@ -39,10 +39,10 @@ function at(ent, seconds) {
   return [pa[0] + (pb[0] - pa[0]) * u, pa[1] + (pb[1] - pa[1]) * u];
 }
 
-/** Position du poste `slot` (0–10, ordre de STARTERS) à `seconds` de jeu. */
+/** Position of slot `slot` (0–10, STARTERS order) at `seconds` of play. */
 export const homeAt = (slot, seconds) => at(slot, seconds);
 
-/** Adversaires présents sur le terrain. */
+/** Opponents currently on the pitch. */
 export function awayAt(seconds) {
   const out = [];
   for (let j = 0; j < meta.entities.away; j++) {

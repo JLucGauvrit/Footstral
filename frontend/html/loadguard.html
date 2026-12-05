@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="fr">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Avant-match · Load Guard</title>
+  <title>Pre-match · Load Guard</title>
   <link rel="stylesheet" href="loadguard.css">
   <style>
     :root { --card: #151922; --line: #252a34; --green: #3ec27a; --orange: #e5a63a; --red: #e5534b; }
@@ -28,7 +28,7 @@
     .card h2 small { color: var(--muted); font-weight: 400; font-size: .8rem; }
     .stack > .card + .card { margin-top: 1rem; }
 
-    /* terrain */
+    /* pitch */
     .pitch { position: relative; width: 100%; aspect-ratio: 68 / 88; border-radius: 10px; overflow: hidden;
       background: repeating-linear-gradient(0deg, #1b4d2e 0 11.11%, #1e5733 11.11% 22.22%); border: 2px solid #2d6e44; }
     .pitch::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 2px solid #ffffff38; }
@@ -45,7 +45,7 @@
     .legend { display: flex; gap: 1rem; flex-wrap: wrap; margin-top: .7rem; font-size: .8rem; color: var(--muted); }
     .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: .3rem; vertical-align: -1px; }
 
-    /* listes */
+    /* lists */
     .row { display: flex; justify-content: space-between; align-items: center; gap: .75rem; padding: .6rem 0; border-bottom: 1px solid var(--line); }
     .row:last-child { border-bottom: 0; }
     .row .who { display: flex; align-items: center; gap: .65rem; min-width: 0; }
@@ -65,7 +65,7 @@
     .band i { position: absolute; top: 0; height: 10px; background: #5a3320; border-radius: 5px; }
     .band b { position: absolute; top: -3px; width: 4px; height: 16px; background: var(--accent); border-radius: 2px; }
 
-    /* barre de décision */
+    /* decision bar */
     .decision { position: fixed; left: 0; right: 0; bottom: 0; background: #0b0e13ee; backdrop-filter: blur(6px); border-top: 1px solid var(--line); padding: .8rem 1.25rem; z-index: 10; }
     .decision .in { max-width: 1180px; margin: 0 auto; display: flex; gap: .75rem; align-items: center; flex-wrap: wrap; }
     .decision .q { flex: 1; min-width: 220px; }
@@ -86,76 +86,76 @@
 </head>
 <body>
 <main>
-  <p class="muted"><a href="index.html">&larr; Banc de touche (match en direct)</a></p>
+  <p class="muted"><a href="index.html">&larr; Dugout (live match)</a></p>
   <div class="topline">
     <div>
-      <h1>Avant-match</h1>
-      <p class="fixture">Prochain match : <b>Fulham &ndash; Newcastle</b> · 24 mai 2026 <span class="muted">(situation simulée : on connaît tout ce qui précède ce match)</span></p>
+      <h1>Pre-match</h1>
+      <p class="fixture">Next match: <b>Fulham &ndash; Newcastle</b> · 24 May 2026 <span class="muted">(simulated situation: everything before this match is known)</span></p>
     </div>
-    <button id="run" class="primary">Préparer la composition</button>
+    <button id="run" class="primary">Prepare the lineup</button>
   </div>
   <p id="err"></p>
 
   <section id="hero" class="hero">
-    <b>Qui démarre, qui entre en cours de match, qui se repose ?</b>
+    <b>Who starts, who comes on during the match, who rests?</b>
     <ol>
-      <li>L'agent lit la charge de chaque joueur (minutes sur 28 jours, matchs enchaînés) et ses blessures.</li>
-      <li>Timestral prévoit les buts + passes de chaque attaquant et milieu, avec une fourchette.</li>
-      <li>Il propose un onze en 4-3-3, des remplaçants limités en minutes, et ceux qui se reposent.</li>
-      <li>Des règles vérifient le plan (plafonds de minutes, joueurs blessés au repos). <b>Rien ne se fait sans votre validation.</b></li>
+      <li>The agent reads each player's load (minutes over 28 days, back-to-back matches) and injuries.</li>
+      <li>Timestral forecasts goals + assists for each forward and midfielder, with a range.</li>
+      <li>It proposes a 4-3-3 XI, substitutes with limited minutes, and who rests.</li>
+      <li>Rules check the plan (minute caps, injured players rested). <b>Nothing happens without your approval.</b></li>
     </ol>
   </section>
 
   <section id="loading" class="loading" hidden>
-    <b>L'agent prépare la composition…</b> <span class="muted" id="elapsed"></span>
+    <b>The agent is preparing the lineup…</b> <span class="muted" id="elapsed"></span>
     <div class="bar"><i></i></div>
-    <p class="muted" style="margin:.7rem 0 0">Lecture des données, prévisions Timestral, composition, contrôle des règles, rédaction. Cela prend de 1 à 3 minutes.</p>
+    <p class="muted" style="margin:.7rem 0 0">Reading data, Timestral forecasts, lineup, rule checks, writing. This takes 1 to 3 minutes.</p>
   </section>
 
   <section id="result" hidden>
     <div class="grid">
       <div class="card">
-        <h2>Onze de départ <small>4-3-3 · cliquez sur un joueur</small></h2>
+        <h2>Starting XI <small>4-3-3 · click a player</small></h2>
         <div class="pitch" id="pitch"><div class="box-top"></div><div class="box-bot"></div></div>
         <div class="legend">
-          <span><i style="background:var(--green)"></i>disponible (90 min)</span>
-          <span><i style="background:var(--orange)"></i>limité (70 min)</span>
-          <span><i style="background:var(--red)"></i>au repos</span>
-          <span>Chiffre : buts+passes /90 attendus</span>
+          <span><i style="background:var(--green)"></i>available (90 min)</span>
+          <span><i style="background:var(--orange)"></i>limited (70 min)</span>
+          <span><i style="background:var(--red)"></i>resting</span>
+          <span>Figure: expected goals+assists /90</span>
         </div>
-        <div class="detail" id="detail">Cliquez sur un joueur pour voir pourquoi il est là et sa prévision.</div>
+        <div class="detail" id="detail">Click a player to see why they are there and their forecast.</div>
       </div>
 
       <div class="stack">
         <div class="card">
-          <h2>Résumé pour le coach</h2>
+          <h2>Summary for the coach</h2>
           <div class="msg" id="message"></div>
           <p class="muted" id="fallback" style="margin:.7rem 0 0"></p>
         </div>
         <div class="card">
-          <h2>À vérifier avant de valider</h2>
+          <h2>Check before approving</h2>
           <div id="flags"></div>
         </div>
         <div class="card">
-          <h2>Remplaçants <small>entrent en cours de match</small></h2>
+          <h2>Substitutes <small>come on during the match</small></h2>
           <div id="subs"></div>
         </div>
         <div class="card">
-          <h2>Au repos <small>pas dans le groupe du jour</small></h2>
+          <h2>Resting <small>not in today's squad</small></h2>
           <div id="rest"></div>
         </div>
       </div>
     </div>
 
     <details class="tech">
-      <summary>Détails techniques : preuves, coût, backtest</summary>
+      <summary>Technical details: evidence, cost, backtest</summary>
       <div class="card" style="margin-top:.7rem">
         <div id="proof"></div>
-        <h2 style="margin-top:1.1rem">Backtest sur données jamais vues</h2>
-        <p class="muted">Saison 2025/26, 6 dates d'origine, 3 prochains matchs, attaquants et milieux. Ratio sous 1 = meilleur que « même valeur que le dernier match ». La médiane mesure l'erreur sur un match typique ; la valeur attendue (moyenne) sert à classer les joueurs : plus le Spearman est haut, mieux l'ordre prévu colle à l'ordre réel.</p>
+        <h2 style="margin-top:1.1rem">Backtest on unseen data</h2>
+        <p class="muted">2025/26 season, 6 origin dates, next 3 matches, forwards and midfielders. Ratio below 1 = better than "same value as last match". The median measures the error on a typical match; the expected value (mean) is used to rank players: the higher the Spearman, the closer the forecast order is to the actual order.</p>
         <table>
-          <thead><tr><th>Modèle</th><th>Prévision</th><th>MAE</th><th>Dernier match</th><th>Moy. 5</th><th>Ratio</th><th>Couverture</th><th>Spearman</th><th>Cas</th></tr></thead>
-          <tbody id="backtest"><tr><td colspan="9" class="muted">Chargement…</td></tr></tbody>
+          <thead><tr><th>Model</th><th>Forecast</th><th>MAE</th><th>Last match</th><th>Avg. 5</th><th>Ratio</th><th>Coverage</th><th>Spearman</th><th>Cases</th></tr></thead>
+          <tbody id="backtest"><tr><td colspan="9" class="muted">Loading…</td></tr></tbody>
         </table>
       </div>
     </details>
@@ -164,11 +164,11 @@
 
 <div class="decision" id="decision-bar" hidden>
   <div class="in">
-    <div class="q"><b>Validez-vous cette composition ?</b><span id="decision-state">En attente de votre décision. Rien n'est exécuté sans validation (l'exécution est simulée).</span></div>
-    <input type="text" id="who" value="coach" aria-label="Votre nom">
-    <input type="text" id="comment" placeholder="Commentaire (facultatif)" style="width:220px">
-    <button class="accept" id="approve">Valider la composition</button>
-    <button class="reject" id="reject">Refuser</button>
+    <div class="q"><b>Do you approve this lineup?</b><span id="decision-state">Awaiting your decision. Nothing is executed without approval (execution is simulated).</span></div>
+    <input type="text" id="who" value="coach" aria-label="Your name">
+    <input type="text" id="comment" placeholder="Comment (optional)" style="width:220px">
+    <button class="accept" id="approve">Approve the lineup</button>
+    <button class="reject" id="reject">Reject</button>
   </div>
 </div>
 
@@ -179,21 +179,21 @@
   const $ = (id) => document.getElementById(id);
   let planId = null, lineup = [], timer = null;
 
-  const POS = { GK: "Gardien", DEF: "Défenseur", MID: "Milieu", ATT: "Attaquant" };
-  const ROWS = [["ATT", 14], ["MID", 38], ["DEF", 62], ["GK", 85]];   // y en % du terrain, attaque en haut
+  const POS = { GK: "Goalkeeper", DEF: "Defender", MID: "Midfielder", ATT: "Forward" };
+  const ROWS = [["ATT", 14], ["MID", 38], ["DEF", 62], ["GK", 85]];   // y in % of the pitch, attack at the top
 
-  // les motifs de risque viennent du backend en anglais : on les affiche en français
+  // risk reasons come from the backend in terse form: rewrite them in plain words
   function why(reason) {
     let m;
-    if ((m = /^injured (\d+) days? ago/.exec(reason))) return Number(m[1]) === 0 ? "blessure en cours" : `blessé il y a ${m[1]} jours`;
-    if ((m = /^load ([\d.]+) min/.exec(reason))) return `charge de ${Math.round(m[1])} min sur 28 jours`;
-    if ((m = /^(\d+) matches in last 10 days/.exec(reason))) return `${m[1]} matchs en 10 jours`;
+    if ((m = /^injured (\d+) days? ago/.exec(reason))) return Number(m[1]) === 0 ? "currently injured" : `injured ${m[1]} days ago`;
+    if ((m = /^load ([\d.]+) min/.exec(reason))) return `load of ${Math.round(m[1])} min over 28 days`;
+    if ((m = /^(\d+) matches in last 10 days/.exec(reason))) return `${m[1]} matches in 10 days`;
     return reason;
   }
-  const whyList = (p) => (p.risk_reasons.length ? p.risk_reasons.map(why).join(" · ") : "aucune alerte");
+  const whyList = (p) => (p.risk_reasons.length ? p.risk_reasons.map(why).join(" · ") : "no alert");
   const surname = (n) => { const w = n.trim().split(/\s+/); return w.length > 1 && /^(de|van|von|da|dos|le)$/i.test(w[w.length - 2]) ? w.slice(-2).join(" ") : w[w.length - 1]; };
   const initials = (n) => { const w = n.trim().split(/\s+/); return (w[0][0] + (w.length > 1 ? w[w.length - 1][0] : "")).toUpperCase(); };
-  const fc = (p) => p.forecast ? `${f2(p.forecast.point)} <span class="range">(${f1(p.forecast.q10)} – ${f1(p.forecast.q90)})</span>` : '<span class="range">pas de prévision</span>';
+  const fc = (p) => p.forecast ? `${f2(p.forecast.point)} <span class="range">(${f1(p.forecast.q10)} – ${f1(p.forecast.q90)})</span>` : '<span class="range">no forecast</span>';
 
   function renderPitch() {
     const starters = lineup.filter((p) => p.role === "start");
@@ -219,36 +219,36 @@
     if (p.forecast) {
       const max = 2.5, pc = (v) => Math.min(100, Math.max(0, (v / max) * 100));
       band = `<div class="band"><i style="left:${pc(p.forecast.q10)}%;width:${Math.max(1, pc(p.forecast.q90) - pc(p.forecast.q10))}%"></i><b style="left:${pc(p.forecast.point)}%"></b></div>` +
-        `<span class="muted">Valeur attendue ${f2(p.forecast.point)} buts+passes par 90 min · cas courant entre ${f1(p.forecast.q10)} et ${f1(p.forecast.q90)}</span>`;
+        `<span class="muted">Expected value ${f2(p.forecast.point)} goals+assists per 90 min · typical range ${f1(p.forecast.q10)} to ${f1(p.forecast.q90)}</span>`;
     }
-    $("detail").innerHTML = `<b>${esc(p.name)}</b> <span class="pos">${esc(p.position)}</span> <span class="pill ${esc(p.risk)}">${{ green: "disponible", orange: "limité", red: "au repos" }[p.risk]}</span><br>` +
-      `${p.role === "start" ? "Titulaire" : p.role === "sub" ? "Remplaçant" : "Au repos"} · ${p.minutes} min prévues (plafond ${p.minute_cap} min)<br>` +
-      `<span class="muted">Pourquoi : ${esc(whyList(p))}</span>${band}`;
+    $("detail").innerHTML = `<b>${esc(p.name)}</b> <span class="pos">${esc(p.position)}</span> <span class="pill ${esc(p.risk)}">${{ green: "available", orange: "limited", red: "resting" }[p.risk]}</span><br>` +
+      `${p.role === "start" ? "Starter" : p.role === "sub" ? "Substitute" : "Resting"} · ${p.minutes} planned min (cap ${p.minute_cap} min)<br>` +
+      `<span class="muted">Why: ${esc(whyList(p))}</span>${band}`;
   }
 
   function renderLists(r) {
     const p = r.plan, subs = lineup.filter((x) => x.role === "sub"), rest = lineup.filter((x) => x.role === "rest");
     $("message").textContent = p.message;
     $("fallback").textContent = p.used_fallback
-      ? "Le premier plan de l'IA enfreignait une règle (" + p.guardrail_violations.join(" ; ") + "). Plan de secours par règles utilisé."
-      : "Le plan a passé les contrôles : formation 4-3-3, plafonds de minutes, joueurs blessés au repos.";
+      ? "The AI's first plan broke a rule (" + p.guardrail_violations.join("; ") + "). Rule-based fallback plan used."
+      : "The plan passed the checks: 4-3-3 formation, minute caps, injured players rested.";
     const flags = (p.critic && p.critic.flags) || [];
-    $("flags").innerHTML = (flags.length ? flags.map((x) => `<div class="alert">${esc(x)}</div>`).join("") : '<div class="okbox">Rien de particulier à signaler.</div>') +
+    $("flags").innerHTML = (flags.length ? flags.map((x) => `<div class="alert">${esc(x)}</div>`).join("") : '<div class="okbox">Nothing in particular to report.</div>') +
       (p.critic && p.critic.summary ? `<p class="muted" style="margin:.7rem 0 0">${esc(p.critic.summary)}</p>` : "");
     $("subs").innerHTML = subs.length ? subs.map((s) => `
       <div class="row"><div class="who"><span class="mini ${esc(s.risk)}">${esc(initials(s.name))}</span>
-        <span><b>${esc(s.name)}<span class="pos">${esc(s.position)}</span></b><small>Entre vers la ${90 - s.minutes}e minute · ${s.minutes} min</small></span></div>
-        <div class="right">${fc(s)}<br><small>${esc(whyList(s))}</small></div></div>`).join("") : '<p class="muted">Aucun remplaçant prévu.</p>';
+        <span><b>${esc(s.name)}<span class="pos">${esc(s.position)}</span></b><small>Comes on around minute ${90 - s.minutes} · ${s.minutes} min</small></span></div>
+        <div class="right">${fc(s)}<br><small>${esc(whyList(s))}</small></div></div>`).join("") : '<p class="muted">No substitutes planned.</p>';
     $("rest").innerHTML = rest.length ? rest.map((s) => `
       <div class="row"><div class="who"><span class="mini ${esc(s.risk)}">${esc(initials(s.name))}</span>
         <span><b>${esc(s.name)}<span class="pos">${esc(s.position)}</span></b><small>${esc(whyList(s))}</small></span></div>
-        <div class="right">${fc(s)}</div></div>`).join("") : '<p class="muted">Personne au repos.</p>';
-    const s = r.scores, trace = r.trace_url ? `<a href="${esc(r.trace_url)}" target="_blank" rel="noopener">Ouvrir la trace Langfuse de ce run</a>` : "trace indisponible";
-    $("proof").innerHTML = `Prévisions : Timestral (${esc(p.timestral_model)}), stockées dans ClickHouse.<br>` +
-      `Plafonds respectés : <b>${s.caps_respected}</b> · Chiffres fondés (juge LLM) : <b>${f2(s.grounded_numbers)}</b> · ` +
-      `Backtest : erreur de la médiane vs dernier match <b>${f2(s.mae_ratio_vs_last_value)}</b>, qualité du classement (Spearman) <b>${f2(s.ranking_corr)}</b><br>` +
-      `Coût du run : <b>${r.cost_usd} $</b> (${r.llm_calls.length} appels LLM) · Durée : ${r.seconds} s<br>${trace}` +
-      (r.storage_errors && r.storage_errors.length ? `<br><span style="color:var(--orange)">Stockage : ${esc(r.storage_errors.join(" | "))}</span>` : "");
+        <div class="right">${fc(s)}</div></div>`).join("") : '<p class="muted">Nobody resting.</p>';
+    const s = r.scores, trace = r.trace_url ? `<a href="${esc(r.trace_url)}" target="_blank" rel="noopener">Open this run's Langfuse trace</a>` : "trace unavailable";
+    $("proof").innerHTML = `Forecasts: Timestral (${esc(p.timestral_model)}), stored in ClickHouse.<br>` +
+      `Caps respected: <b>${s.caps_respected}</b> · Grounded figures (LLM judge): <b>${f2(s.grounded_numbers)}</b> · ` +
+      `Backtest: median error vs last match <b>${f2(s.mae_ratio_vs_last_value)}</b>, ranking quality (Spearman) <b>${f2(s.ranking_corr)}</b><br>` +
+      `Run cost: <b>$${r.cost_usd}</b> (${r.llm_calls.length} LLM calls) · Duration: ${r.seconds} s<br>${trace}` +
+      (r.storage_errors && r.storage_errors.length ? `<br><span style="color:var(--orange)">Storage: ${esc(r.storage_errors.join(" | "))}</span>` : "");
   }
 
   function render(r) {
@@ -256,25 +256,25 @@
     renderPitch(); renderLists(r);
     const first = lineup.find((p) => p.role === "start" && p.forecast) || lineup.find((p) => p.role === "start");
     if (first) showDetail(first.player_id);
-    $("decision-state").textContent = "En attente de votre décision. Rien n'est exécuté sans validation (l'exécution est simulée).";
+    $("decision-state").textContent = "Awaiting your decision. Nothing is executed without approval (execution is simulated).";
     $("approve").disabled = false; $("reject").disabled = false;
     $("hero").hidden = true; $("result").hidden = false; $("decision-bar").hidden = false;
   }
 
   $("run").addEventListener("click", async () => {
     const btn = $("run"), t0 = Date.now();
-    btn.disabled = true; btn.textContent = "L'agent travaille…"; $("err").textContent = "";
+    btn.disabled = true; btn.textContent = "The agent is working…"; $("err").textContent = "";
     $("hero").hidden = true; $("result").hidden = true; $("decision-bar").hidden = true; $("loading").hidden = false;
     timer = setInterval(() => { $("elapsed").textContent = `${Math.round((Date.now() - t0) / 1000)} s`; }, 1000);
     try {
       const resp = await fetch("/api/loadguard/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}) });
       const raw = await resp.text();
       let data;
-      try { data = JSON.parse(raw); } catch { throw new Error("réponse du serveur illisible (" + resp.status + ") : " + raw.slice(0, 120)); }
+      try { data = JSON.parse(raw); } catch { throw new Error("unreadable server response (" + resp.status + "): " + raw.slice(0, 120)); }
       if (!resp.ok) throw new Error(data.detail || resp.status);
       render(data);
-    } catch (x) { $("err").textContent = "Échec : " + x.message + ". Vous pouvez relancer."; $("hero").hidden = false; }
-    clearInterval(timer); $("loading").hidden = true; btn.disabled = false; btn.textContent = "Relancer l'analyse";
+    } catch (x) { $("err").textContent = "Failed: " + x.message + ". You can run it again."; $("hero").hidden = false; }
+    clearInterval(timer); $("loading").hidden = true; btn.disabled = false; btn.textContent = "Run the analysis again";
   });
 
   async function decide(action) {
@@ -284,8 +284,8 @@
       body: JSON.stringify({ decided_by: $("who").value || "staff", comment: $("comment").value }) });
     const data = await resp.json().catch(() => ({}));
     $("decision-state").textContent = resp.ok
-      ? (data.state === "approved" ? "Composition validée. L'exécution simulée est enregistrée dans le journal d'actions (ClickHouse)." : "Composition refusée. Rien n'est exécuté. La décision est enregistrée.")
-      : "Refusé : " + (data.detail || resp.status);
+      ? (data.state === "approved" ? "Lineup approved. The simulated execution is recorded in the action log (ClickHouse)." : "Lineup rejected. Nothing is executed. The decision is recorded.")
+      : "Refused: " + (data.detail || resp.status);
   }
   $("approve").addEventListener("click", () => decide("approve"));
   $("reject").addEventListener("click", () => decide("reject"));
@@ -294,12 +294,12 @@
     const body = $("backtest");
     try {
       const rows = await (await fetch("/api/backtest")).json();
-      const label = { median: "médiane", mean_of_quantiles: "valeur attendue" };
+      const label = { median: "median", mean_of_quantiles: "expected value" };
       body.innerHTML = rows.length ? rows.map((b) =>
         `<tr><td>${esc(b.model)}</td><td>${esc(label[b.point_forecast] || b.point_forecast)}</td><td>${f2(b.mae)}</td><td>${f2(b.mae_last_value)}</td><td>${f2(b.mae_mean_last_5)}</td>` +
         `<td><b>${f2(b.ratio_vs_last)}</b></td><td>${f2(b.coverage_q10_q90)}</td><td><b>${f2(b.spearman)}</b></td><td>${b.n_cases}</td></tr>`).join("")
-        : '<tr><td colspan="9" class="muted">Pas encore de backtest.</td></tr>';
-    } catch { body.innerHTML = '<tr><td colspan="9" class="muted">Backtest indisponible.</td></tr>'; }
+        : '<tr><td colspan="9" class="muted">No backtest yet.</td></tr>';
+    } catch { body.innerHTML = '<tr><td colspan="9" class="muted">Backtest unavailable.</td></tr>'; }
   })();
 </script>
 </body>

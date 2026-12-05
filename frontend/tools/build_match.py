@@ -1,15 +1,15 @@
-"""Construit le match rejoué par le front à partir d'un vrai match suivi par Metrica Sports.
+"""Builds the match replayed by the front end from a real match tracked by Metrica Sports.
 
-Source : https://github.com/metrica-sports/sample-data (Sample_Game_2, données anonymisées,
-libres d'usage en citant Metrica Sports). Positions des 22 joueurs et de la balle à 25 images/s.
+Source: https://github.com/metrica-sports/sample-data (Sample_Game_2, anonymised data,
+free to use with attribution to Metrica Sports). Positions of the 22 players and the ball at 25 frames/s.
 
-Sortie (frontend/html/data/) :
-  match.bin  : Int16 little-endian, 5 images/s, image par image :
-               11 postes de notre équipe, 14 colonnes adverses, la balle ; (x, y) en décimètres
-               sur un terrain 105 × 68, notre équipe attaquant vers x = 105. -32768 = absent.
-  match.json : métadonnées (cadence, nombre d'images, buts, changements réels, source).
+Output (frontend/html/data/):
+  match.bin  : Int16 little-endian, 5 frames/s, frame by frame:
+               11 positions of our team, 14 opponent columns, the ball; (x, y) in decimetres
+               on a 105 × 68 pitch, our team attacking towards x = 105. -32768 = absent.
+  match.json : metadata (frame rate, frame count, goals, real substitutions, source).
 
-Usage : python3 build_match.py <dossier des CSV Metrica> <dossier de sortie>
+Usage: python3 build_match.py <Metrica CSV directory> <output directory>
 """
 import json
 import sys
@@ -22,11 +22,12 @@ import pandas as pd
 SRC = Path(sys.argv[1] if len(sys.argv) > 1 else "../../../data/metrica")
 OUT = Path(sys.argv[2] if len(sys.argv) > 2 else "../html/data")
 GAME = "Sample_Game_2"
-STEP = 5                      # 25 i/s -> 5 i/s
+STEP = 5                      # 25 fps -> 5 fps
 L, W = 105.0, 68.0
 MISSING = -32768
 
-# Postes de notre 4-3-3, dans l'ordre de STARTERS de js/mock.js (x vers le but adverse, y vers le bas).
+# Positions of our 4-3-3, in the STARTERS order of js/mock.js (x towards the opponent's goal, y downwards).
+# The codes (GB, DD, DC…) are data keys shared with the front end, which displays English labels.
 SLOTS = [("GB", 6, 34), ("DD", 24, 58), ("DC", 19, 42), ("DC", 19, 26), ("DG", 24, 10), ("MDC", 36, 34),
          ("MC", 47, 47), ("MC", 47, 21), ("AD", 66, 56), ("BU", 72, 34), ("AG", 66, 12)]
 
@@ -61,9 +62,9 @@ def to_m(df, name):
     return df[f"{name}_x"].to_numpy() * L, df[f"{name}_y"].to_numpy() * W
 
 
-# Orientation : notre équipe (Metrica « Home ») attaque toujours vers la droite.
+# Orientation: our team (Metrica "Home") always attacks to the right.
 hp = players(home)
-gk = hp[0]                                    # première colonne = gardien
+gk = hp[0]                                    # first column = goalkeeper
 flip = {}
 for period in (1, 2):
     m = home.period == period
@@ -72,8 +73,8 @@ f = home.period.map(flip).to_numpy()
 
 
 def despike(x, y, vmax, span=15):
-    """Efface les sauts aberrants du suivi : une piste qui part plus vite que vmax m/s puis revient
-    en moins de `span` images (0,6 s). Les vrais déplacements, eux, ne reviennent pas en arrière."""
+    """Removes aberrant tracking jumps: a track that moves faster than vmax m/s and then comes back
+    within `span` frames (0.6 s). Real movements do not jump back."""
     x, y = x.copy(), y.copy()
     step = vmax / 25
     jump = np.where(np.hypot(np.diff(x), np.diff(y)) > step)[0] + 1
@@ -95,13 +96,13 @@ def oriented(df, name, vmax=12.0):
     return despike(x, y, vmax)
 
 
-# Titulaires = présents à la première image ; remplaçants = apparus ensuite.
+# Starters = present in the first frame; substitutes = appear later.
 first = home.iloc[0]
 starters = [p for p in hp if not np.isnan(first[f"{p}_x"])]
 subs = [p for p in hp if p not in starters]
 assert len(starters) == 11, starters
 
-# Poste de chaque titulaire : affectation qui minimise l'écart entre position moyenne et poste type.
+# Position of each starter: assignment minimising the gap between mean position and template position.
 m1 = (home.period == 1).to_numpy()
 mean = {p: np.array([np.nanmean(oriented(home, p)[0][m1]), np.nanmean(oriented(home, p)[1][m1])]) for p in starters}
 field = [p for p in starters if p != gk]
@@ -114,12 +115,12 @@ try:
     from scipy.optimize import linear_sum_assignment
     rows, cols = linear_sum_assignment(cost)
     order = dict(zip(cols, rows))
-except ImportError:                           # repli : meilleure permutation (10! reste faisable)
+except ImportError:                           # fallback: best permutation (10! is still feasible)
     best = min(permutations(range(10)), key=lambda perm: sum(cost[i, perm[i]] for i in range(10)))
     order = {s: i for i, s in enumerate(best)}
 slot_player = [gk] + [field[order[s]] for s in range(10)]
 
-# Changements réels : le remplaçant reprend le poste du joueur qui disparaît au même moment.
+# Real substitutions: the substitute takes over the position of the player who disappears at the same moment.
 tracks = {}
 for s, p in enumerate(slot_player):
     tracks[s] = list(oriented(home, p))
@@ -130,7 +131,7 @@ for p in subs:
     if not len(on):
         continue
     start = on[0]
-    # Le remplaçant apparaît à l'image même où le remplacé disparaît (chevauchement d'une image).
+    # The substitute appears on the very frame where the replaced player disappears (one-frame overlap).
     def last_seen(s):
         ok = np.where(~np.isnan(tracks[s][0]))[0]
         return ok[-1] if len(ok) else -1
@@ -142,8 +143,8 @@ for p in subs:
 
 ap = players(away)
 ball = oriented(home, "Ball", vmax=45.0)
-# Ballon hors jeu (≈ 40 % du temps, non suivi) : il reste là où il est sorti, puis réapparaît au
-# point de reprise. Seuls les trous de moins d'une seconde sont interpolés.
+# Ball out of play (≈ 40% of the time, not tracked): it stays where it went out, then reappears at the
+# restart point. Only gaps shorter than one second are interpolated.
 ball = tuple(pd.Series(a).interpolate(limit=25, limit_area="inside").ffill().bfill().to_numpy() for a in ball)
 
 idx = np.arange(0, len(home), STEP)
@@ -165,13 +166,13 @@ for j, p in enumerate(ap):
     put(11 + j, oriented(away, p))
 put(11 + len(ap), ball)
 
-# Petits trous de suivi des joueurs (quelques images) : on recopie la dernière position connue.
+# Small player tracking gaps (a few frames): interpolated from the surrounding known positions.
 for col in range(11 + len(ap)):
     for k in (0, 1):
         v = buf[:, col, k]
         miss = v == MISSING
         if miss.any() and not miss.all():
-            # Trous internes seulement : une piste ne déborde jamais avant l'entrée ni après la sortie.
+            # Inner gaps only: a track never spills over before coming on or after going off.
             s = pd.Series(np.where(miss, np.nan, v.astype(float))).interpolate(limit=10, limit_area="inside")
             buf[:, col, k] = np.where(s.isna(), MISSING, s.round()).astype("<i2")
 
@@ -183,7 +184,7 @@ goal_list = [{"minute": int(r["Start Time [s]"] // 60), "time": float(r["Start T
 OUT.mkdir(parents=True, exist_ok=True)
 (OUT / "match.bin").write_bytes(buf.tobytes())
 meta = {
-    "source": "Metrica Sports, sample data, match 2 (anonymisé) — github.com/metrica-sports/sample-data",
+    "source": "Metrica Sports, sample data, match 2 (anonymised) — github.com/metrica-sports/sample-data",
     "fps": 25 / STEP,
     "frames": int(len(idx)),
     "entities": {"home": 11, "away": len(ap), "ball": 1},
