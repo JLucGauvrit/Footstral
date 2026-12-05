@@ -47,15 +47,20 @@ Les juges devront pouvoir joindre cette URL pour ouvrir les traces.
 ## Déploiement homelab
 
 `.github/workflows/deploy.yml` tourne sur le runner self-hosted (label `homelab`) à chaque push sur `main` :
-`docker compose --env-file /opt/footstral/.env up -d --build`.
+`docker compose --env-file /srv/footstral/.env up -d --build`.
 
 Le `.env` vit **sur la VM**, hors du dépôt, car `actions/checkout` efface les fichiers non suivis.
-Une seule fois sur la VM :
+Il est réécrit à chaque déploiement à partir des secrets GitHub (Settings > Secrets and variables > Actions) :
+`MISTRAL_API_KEY`, `CLICKHOUSE_HOST`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD`,
+`LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_HOST`.
+Les autres variables prennent leur valeur par défaut de `docker-compose.yml`.
+
+Une seule fois sur la VM, donner le dossier à l'utilisateur du runner (qui n'a pas sudo) :
 
 ```bash
-sudo mkdir -p /opt/footstral
-sudo cp .env.example /opt/footstral/.env && sudo nano /opt/footstral/.env
-sudo chown <utilisateur-du-runner> /opt/footstral/.env && chmod 600 /opt/footstral/.env
+sudo mkdir -p /srv/footstral
+sudo chown <utilisateur-du-runner>: /srv/footstral && sudo chmod 700 /srv/footstral
+sudo usermod -aG docker <utilisateur-du-runner>   # puis redémarrer le service du runner
 ```
 
 Autre chemin : définir la variable de dépôt `ENV_FILE` (Settings > Secrets and variables > Actions > Variables).

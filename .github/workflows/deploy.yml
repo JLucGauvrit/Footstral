@@ -12,12 +12,40 @@ concurrency:
 jobs:
   deploy:
     runs-on: [self-hosted, homelab]
+    environment: deploy
     env:
       # Le .env vit sur la VM, hors du dépôt (actions/checkout efface les
-      # fichiers non suivis). Changer le chemin via la variable de dépôt ENV_FILE.
-      ENV_FILE: ${{ vars.ENV_FILE || '/opt/footstral/.env' }}
+      # fichiers non suivis). Il est régénéré depuis les secrets à chaque run ;
+      # le dossier doit appartenir à l'utilisateur du runner (cf. Readme).
+      # Changer le chemin via la variable de dépôt ENV_FILE.
+      ENV_FILE: ${{ vars.ENV_FILE || '/srv/footstral/.env' }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Debug secrets
+        env:
+          K: ${{ secrets.MISTRAL_API_KEY }}
+        run: '[ -n "$K" ] && echo "MISTRAL_API_KEY présent" || echo "MISTRAL_API_KEY VIDE"'
+
+      - name: Écrire le .env
+        run: |
+          umask 077
+          ENV_DIR="$(dirname "$ENV_FILE")"
+          mkdir -p "$ENV_DIR" 2>/dev/null || true
+          if [ ! -w "$ENV_DIR" ]; then
+            echo "::error::$ENV_DIR n'est pas inscriptible par $(whoami). Sur la VM : sudo install -d -o $(whoami) -g $(whoami) $ENV_DIR"
+            exit 1
+          fi
+          cat > "$ENV_FILE" <<'EOF'
+          MISTRAL_API_KEY=${{ secrets.MISTRAL_API_KEY }}
+          CLICKHOUSE_HOST=${{ secrets.CLICKHOUSE_HOST }}
+          CLICKHOUSE_USER=${{ secrets.CLICKHOUSE_USER }}
+          CLICKHOUSE_PASSWORD=${{ secrets.CLICKHOUSE_PASSWORD }}
+          LANGFUSE_PUBLIC_KEY=${{ secrets.LANGFUSE_PUBLIC_KEY }}
+          LANGFUSE_SECRET_KEY=${{ secrets.LANGFUSE_SECRET_KEY }}
+          LANGFUSE_HOST=${{ secrets.LANGFUSE_HOST }}
+          EOF
+          chmod 600 "$ENV_FILE"
 
       - name: Vérifier le fichier .env
         run: test -f "$ENV_FILE" || { echo "::error::$ENV_FILE introuvable sur la VM"; exit 1; }
