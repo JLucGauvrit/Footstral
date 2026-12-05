@@ -192,3 +192,95 @@ To use a different path, set the `ENV_FILE` repository variable.
 ## Configuration and secrets
 
 No secret is committed to this repository. `.env` is git-ignored, and only `.env.example` is versioned. See `.env.example` for the full list of settings: frontend and bench ports, Mistral model, ClickHouse connection, and Langfuse mode.
+
+---
+
+# Load Guard: the pre-match agent (Open track)
+
+Before a match, the staff wants to know **who starts, who comes on around the 60th minute, and who rests**, and for how many minutes.
+Load Guard forecasts each player's attacking output (goals + assists per 90 minutes) with Timestral, applies minute caps based on workload and injuries, then proposes a line-up **that the staff approves or rejects**. Nothing runs without approval, and execution is simulated.
+
+**What it does not do:** predict injuries, or prove that rotation prevents them. The risk thresholds (workload, congested fixtures, recent injury) are common-sense rules to be tuned with a staff, not a learned model.
+
+## How it works
+
+```
+coach question
+  └─ orchestrator (Mistral Large 4): plans the steps
+       ├─ data agent      : SQL in ClickHouse (28-day load, matches in 10 days, days since injury)
+       ├─ risk rules      : green / orange / red, minute caps (code, no LLM)
+       ├─ forecast agent  : Timestral (goals + assists /90, 21 quantiles), forecasts stored in ClickHouse
+       ├─ writer (Large 4): proposes the 4-3-3 line-up
+       ├─ guardrail (code): formation, caps, reds rested; otherwise a rule-based fallback plan
+       ├─ critic (code + small model): wide ranges, at-risk starters, conflicts
+       ├─ writer          : message to the coach, each forecast with its q10 to q90 range
+       └─ judge (small model): do the numbers in the message come from the data?
+  └─ "pending" plan -> the staff approves or rejects -> action_log (ClickHouse)
+```
+
+The LLMs compute no numbers: they quote those from SQL, the rules and Timestral.
+Each run produces **one Langfuse trace** (LLM calls, SQL step, Timestral step) with 5 scores: `caps_respected` (caps respected), `grounded_numbers` (numbers grounded in data, LLM judge), `mae_ratio_vs_last_value` and `ranking_corr` (backtest), `cost_usd` (run cost, computed from tokens and Mistral pricing).
+
+## Data
+
+Transfermarkt, through two public datasets: [dcaribou/transfermarkt-datasets](https://github.com/dcaribou/transfermarkt-datasets) (matches, minutes, goals, assists) and [salimt/football-datasets](https://github.com/salimt/football-datasets) (injuries).
+Scope: the top 5 leagues, seasons 2018/19 to 2025/26, players with at least 60 league matches: **2,623 players, 440,949 appearances (all competitions), 31,007 injuries**, in ClickHouse Cloud.
+There is **no xG** in this data: the measure is goals + assists per 90 minutes. An appearance shorter than 20 minutes counts as missing (NaN), never as 0.
+
+## Backtest (unseen data)
+
+Season 2025/26, 6 origin dates (Oct 1, Nov 15, Jan 1, Feb 15, Apr 1, May 1). At each date, Timestral only sees the past and forecasts the next 3 matches of every active forward and midfielder.
+Compared with "same value as the last match" and "average of the last 5".
+
+4,636 cases, 935 players, 6 origins. MAE = mean absolute error (lower is better). The "ratio" compares with "last match" (below 1 = better). Spearman measures whether the forecast ranking of players matches the actual ranking (higher is better).
+
+| Forecast | MAE | Last match | Avg. last 5 | Ratio | q10-q90 coverage | Spearman |
+|---|---|---|---|---|---|---|
+| Timestral-123M, median | 0.374 | 0.556 | 0.530 | **0.67** | 0.89 | 0.157 |
+| Timestral-123M, expected value | 0.592 | 0.556 | 0.530 | 1.06 | 0.89 | **0.216** |
+| Timestral-209M, median | 0.372 | 0.556 | 0.530 | **0.67** | 0.87 | 0.122 |
+| Timestral-209M, expected value | 0.603 | 0.556 | 0.530 | 1.09 | 0.87 | **0.218** |
+| "last match" baseline | 0.556 | | | | | 0.102 |
+| "average of last 5" baseline | 0.530 | | | | | 0.144 |
+
+An honest reading:
+- Timestral's **median** is clearly less wrong than "last match" on a typical match, but mostly because the right answer is often 0.
+- The **expected value** (mean of the quantiles) has a larger error, but it **ranks players better**: that is what the selection uses. The ranking signal remains weak.
+- The q10 to q90 range contains about 87 to 89% of actual outcomes (ideal: 80%), so it is slightly too wide.
+- The biggest misses: players who score a lot in few minutes (e.g. 10.6 per 90 for a player forecast at 1.2). Goals are rare and the model cannot anticipate them.
+- The 209M model adds almost nothing over the 123M.
+
+## Running the project
+
+```bash
+cp .env.example .env     # then fill in the keys (Mistral, ClickHouse, Langfuse)
+python scripts/check_connections.py   # checks the three services
+python scripts/load_data.py           # ClickHouse tables + loading (CSVs in data/, not versioned)
+python scripts/run_backtest.py mistralai/Timestral-123M
+docker compose up -d --build          # page: http://localhost:8080/loadguard.html
+cd backend && python -m pytest tests  # 56 tests
+```
+
+If ClickHouse port 8443 is blocked by your network, set `CLICKHOUSE_PORT=443`.
+The API contract for the frontend is in [CONTRACT.md](CONTRACT.md).
+
+## Built during the event (December 5, 2026)
+
+**Already in the repository** (team, before this branch): Docker Compose skeleton, minimal FastAPI backend with LangChain + Mistral, ClickHouse client, Langfuse wiring, static nginx frontend, homelab deployment.
+
+**Built during the event for Load Guard:**
+- ClickHouse schema and data loader (`sql/`, `scripts/load_data.py`);
+- risk rules, guardrail, fallback plan, critic checks, per-player series, backtest computation (`backend/app/`, 56 tests written before the code);
+- agents and pipeline (`pipeline.py`), Timestral calls, SQL computations, storage of plans and the action log in ClickHouse, approval API;
+- backtest on 2025/26 (`scripts/run_backtest.py`) and results page (`frontend/html/loadguard.html`).
+
+This code was written with the help of Claude Code (an AI assistant); design choices were discussed and approved with the team.
+The datasets, Timestral, Mistral Large 4, ClickHouse and Langfuse come from elsewhere.
+
+## Known limitations
+
+- "Now" is **simulated**: the data stops in June 2026, so the demo treats May 24, 2026 (Fulham vs Newcastle) as the day before the match.
+- Injuries come from a separate Transfermarkt file; an injury with no end date is counted as still ongoing.
+- The "code" critic flags cases; it does not replace a medical staff.
+- The backend Docker build (CPU torch + Timestral) could not be tested on the development machine; it runs locally with Python.
+- No evaluation by a football expert: the thresholds (300 min over 28 days, 3 matches in 10 days, 60 days after injury) are starting values.

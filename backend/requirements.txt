@@ -4,3 +4,4 @@ langchain-core==1.9.1
 langchain-mistralai==1.2.0
 clickhouse-connect==1.14.0
 langfuse==5.3.0
+numpy
