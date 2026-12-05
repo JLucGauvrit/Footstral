@@ -1,4 +1,4 @@
-import { forecastSoccerMon } from "./api.js";
+import { forecastSoccerMon, timestralCheckpoint } from "./api.js";
 import { bindChartHover, seriesChart } from "./charts.js";
 
 const DATE = "2020-07-11";
@@ -58,7 +58,7 @@ export function mountSoccerMonCardio(panel) {
     const input = form.elements.sensor_time.value;
     sensorTime = input.length === 5 ? `${input}:00` : input;
     clearChart();
-    status.textContent = `Calcul Timestral pour ${sensorTime}…`;
+    status.textContent = `Calcul Timestral-${timestralCheckpoint} pour ${sensorTime}…`;
     try {
       const result = await forecastSoccerMon(`${DATE}T${sensorTime}`, request.signal);
       if (panel.isConnected && active === request) render(result);
