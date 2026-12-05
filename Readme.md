@@ -21,6 +21,42 @@ navigateur ──► frontend (nginx:alpine, :8080)
 | `bench` | `python:3.12-slim` (build local) | Interface Gradio pour benchmarker l'agent (voir « Bench de l'agent »). |
 | `langfuse-*`, `lf-*` | officielles Langfuse | Langfuse self-hosted, **désactivé par défaut** (profil `langfuse-local`). |
 
+## Prévisions SoccerMon en local
+
+Depuis la racine de Footstral, utiliser le parquet brut de la séance du 11 juillet 2020. Dans le dossier de travail du replay, il se trouve à côté du dépôt Footstral. Si le fichier est ailleurs, adapter `FOOTSTRAL_SENSOR_FILE`.
+
+```bash
+FOOTSTRAL_SENSOR_FILE="$PWD/../SoccerMon_TeamA_2020-07-11.parquet" \
+FOOTSTRAL_FRONTEND_ORIGIN=http://localhost:8080 \
+uv run --no-project --python 3.13 --with-requirements backend/requirements-replay.txt \
+  uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000
+```
+
+Le backend charge les poids du checkpoint Timestral-28M épinglé à la première demande. La prévision fonctionne sans clés Mistral ou Langfuse. Si les clés sont configurées, l’agent Mistral Large 4 peut produire l’avis et Langfuse peut le tracer. Les observations et les prévisions sont conservées dans ClickHouse embarqué sous `.tmp/codex/replay-api/clickhouse`. Les variables `FOOTSTRAL_REPLAY_DB` et `FOOTSTRAL_SUBJECTIVE_ZIP` permettent de définir le dossier ClickHouse et de fournir l’archive subjective SoccerMon.
+
+```bash
+curl -sS -X POST http://127.0.0.1:8000/api/replay/forecast \
+  -H 'Content-Type: application/json' \
+  --data '{"sensor_as_of":"2020-07-11T12:32:30"}'
+```
+
+`sensor_as_of` est l’heure locale du capteur, à la seconde, sans suffixe de fuseau. `player_id` est facultatif pour la joueuse de l’extrait fourni. Chaque appel recalcule une prévision à partir des observations disponibles à son cutoff. Le front peut utiliser le même POST pour le bouton manuel et le rafraîchissement automatique.
+
+- `series.hr_bpm` et `series.distance_m` contiennent `history` et dix points `forecast` avec `q10`, `q50` et `q90`. `x` est en secondes relatives au cutoff et `window_end` donne l’heure capteur de fin de tranche. Les valeurs sont en bpm et en mètres par tranche de 30 secondes.
+- `run_id`, `sensor_as_of`, `checkpoint` et `coach_advice` identifient le calcul et l’avis. Les deux probabilités de blessure et la minute de match restent `null` pour cette séance.
+- En local, si le front et le backend sont servis sur deux origines, utiliser `http://127.0.0.1:8000` comme base API dans le front et définir `FOOTSTRAL_FRONTEND_ORIGIN` avec son origine exacte. Le proxy `/api` existant reste utilisable quand les deux services partagent une origine.
+
+### Direct sur le suivi Metrica
+
+Pour activer `POST /api/replay/metrica/forecast`, pointer `FOOTSTRAL_METRICA_DATA_DIR` vers `frontend/html/data` du front lancé. L’API utilise les mêmes fichiers `match.json` et `match.bin` que le terrain.
+
+```bash
+curl -sS -X POST http://127.0.0.1:8000/api/replay/metrica/forecast \
+  -H 'Content-Type: application/json' --data '{"slot":7,"as_of_s":3000}'
+```
+
+`slot` est l’indice de poste Metrica à partir de zéro. `as_of_s` est l’instant du replay en secondes. Timestral-28M prévoit dix tranches de distance en mètres. L’historique repart après la mi-temps ou le remplacement réel au poste et la route répond `422` tant qu’il manque quatre tranches valides dans le segment courant. `player_id` identifie le titulaire Metrica quand il est connu. Les entrants sont suivis par poste, le binaire du front ne publiant pas leurs identifiants.
+
 ## Démarrage
 
 ```bash
