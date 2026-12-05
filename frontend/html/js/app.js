@@ -487,7 +487,8 @@ function updatePlayer(n) {
     $("#live-caption").hidden = showCardio;
     cardio.hidden = !showCardio;
     if (showCardio) {
-      if (!cardio.querySelector("form")) mountSoccerMonCardio(cardio);
+      if (!cardio._cardio) mountSoccerMonCardio(cardio, { minute: snap.minute, totalMinutes: M.MATCH_MINUTES });
+      else cardio._cardio.sync(snap.minute);
     } else if (entered === null || end === null) {
       setHTML($("#live-chart"), `<p class="empty">Not on the pitch yet.</p>`);
       $("#live-caption").textContent = "";
@@ -558,7 +559,7 @@ function mountSquad() {
         <aside id="squad-stats" class="squad-side" aria-label="Team statistics"></aside>
       </div>
     </div>`;
-  mountSoccerMonCardio($("#squad-cardio"));
+  mountSoccerMonCardio($("#squad-cardio"), { minute: minuteNow(), totalMinutes: M.MATCH_MINUTES });
 }
 
 function squadStatsHTML() {
@@ -693,6 +694,7 @@ function updateSquad() {
     }).join(""));
     setHTML($("#squad-stats"), squadStatsHTML());
   });
+  $("#squad-cardio")?._cardio?.sync(state.minute);
 }
 
 // ---------------------------------------------------------------- pre-match view

@@ -36,6 +36,36 @@ class MetricaForecastRequest(MetricaHistoryRequest):
     checkpoint: Checkpoint = "28M"
 
 
+@router.get("/bounds")
+def replay_bounds(player_id: str | None = None, session_date: str = "2020-07-11"):
+    """Première et dernière seconde disponibles pour synchroniser le replay cardio sur le match."""
+    try:
+        from . import db
+        from .replay_data import PLAYER
+    except ModuleNotFoundError as error:
+        raise HTTPException(503, "Données SoccerMon indisponibles.") from error
+
+    target_player = PLAYER if player_id is None else player_id
+    try:
+        rows = db.query(
+            """
+            SELECT min(time) AS min_time, max(time) AS max_time
+            FROM soccermon_samples
+            WHERE session_date = {session_date:Date}
+              AND player_name = {player_name:String}
+            """,
+            {"session_date": session_date, "player_name": target_player},
+        )
+    except (ClickHouseError, RuntimeError) as error:
+        logger.exception("Lecture des bornes SoccerMon impossible")
+        raise HTTPException(503, "Bornes SoccerMon indisponibles.") from error
+    row = rows[0] if rows else {}
+    min_t, max_t = str(row.get("min_time") or "")[:8], str(row.get("max_time") or "")[:8]
+    if not min_t or not max_t or min_t > max_t:
+        raise HTTPException(404, "Aucune observation SoccerMon pour cette session.")
+    return {"session_date": session_date, "player_id": target_player, "min_time": min_t, "max_time": max_t}
+
+
 @router.post("/forecast")
 def replay_forecast(request: ForecastRequest, response: Response):
     try:
