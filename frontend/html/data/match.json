@@ -1,0 +1,84 @@
+{
+ "source": "Metrica Sports, sample data, match 2 (anonymisé) — github.com/metrica-sports/sample-data",
+ "fps": 5.0,
+ "frames": 28232,
+ "entities": {
+  "home": 11,
+  "away": 12,
+  "ball": 1
+ },
+ "scale": 10,
+ "missing": -32768,
+ "duration": 5646.24,
+ "secondHalf": 2717.68,
+ "slots": [
+  "GB",
+  "DD",
+  "DC",
+  "DC",
+  "DG",
+  "MDC",
+  "MC",
+  "MC",
+  "AD",
+  "BU",
+  "AG"
+ ],
+ "slotPlayers": [
+  "Player11",
+  "Player1",
+  "Player2",
+  "Player3",
+  "Player4",
+  "Player6",
+  "Player5",
+  "Player7",
+  "Player9",
+  "Player10",
+  "Player8"
+ ],
+ "realSubs": [
+  {
+   "slot": 4,
+   "pos": "DG",
+   "time": 3828.12
+  },
+  {
+   "slot": 10,
+   "pos": "AG",
+   "time": 4244.44
+  },
+  {
+   "slot": 9,
+   "pos": "BU",
+   "time": 5029.52
+  }
+ ],
+ "goals": [
+  {
+   "minute": 8,
+   "time": 488.08,
+   "side": "home"
+  },
+  {
+   "minute": 35,
+   "time": 2121.96,
+   "side": "away"
+  },
+  {
+   "minute": 49,
+   "time": 2959.32,
+   "side": "home"
+  },
+  {
+   "minute": 76,
+   "time": 4600.36,
+   "side": "away"
+  },
+  {
+   "minute": 80,
+   "time": 4841.08,
+   "side": "home"
+  }
+ ]
+}
