@@ -4,8 +4,13 @@ from typing import Optional
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
+import os
+from datetime import date
+
 from . import db, observability
 from .agent import chain
+from .plan_store import ClickHousePlanStore, InMemoryStore
+from .plans_api import create_router
 
 @asynccontextmanager
 async def lifespan(_app):
@@ -14,6 +19,10 @@ async def lifespan(_app):
 
 
 app = FastAPI(title="Footstral API", lifespan=lifespan)
+
+# Plans and human approval live in ClickHouse when it is configured, in memory otherwise.
+plan_store = ClickHousePlanStore(db.get_client()) if os.getenv("CLICKHOUSE_HOST") else InMemoryStore()
+app.include_router(create_router(plan_store))
 
 
 class AgentRequest(BaseModel):
@@ -66,3 +75,32 @@ def agent_run(req: AgentRequest):
     observability.flush()
     return AgentResponse(answer=answer, trace_url=run.trace_url)
 
+
+
+class LoadGuardRequest(BaseModel):
+    question: str = "Composition pour le prochain match ?"
+    club_id: int = 931  # Fulham
+    club_name: str = "Fulham"
+    cutoff: date = date(2026, 5, 24)  # the simulated "now": only earlier matches are known
+
+
+@app.post("/api/loadguard/run")
+def loadguard_run(req: LoadGuardRequest):
+    """Run the Load Guard agents and save the proposed plan as `pending` for a human."""
+    from . import pipeline  # imported here so the API starts even where Timestral is not installed
+
+    try:
+        return pipeline.run(req.question, req.club_id, req.cutoff, plan_store, club_name=req.club_name)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except pipeline.LLMError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.get("/api/backtest")
+def backtest_results():
+    """Latest held-out backtest per model and point forecast (written by scripts/run_backtest.py)."""
+    return db.query(
+        "SELECT model, point_forecast, mae, mae_last_value, mae_mean_last_5, ratio_vs_last, coverage_q10_q90, spearman, "
+        "n_cases, n_players, n_origins, made_at FROM backtest_results ORDER BY made_at DESC LIMIT 1 BY model, point_forecast"
+    )

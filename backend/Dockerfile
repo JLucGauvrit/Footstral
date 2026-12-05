@@ -7,11 +7,13 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 COPY requirements.txt .
-RUN pip install -r requirements.txt
+# CPU build of torch (Timestral runs on a plain CPU): about 200 MB instead of 2 GB with CUDA
+RUN pip install torch --index-url https://download.pytorch.org/whl/cpu && pip install -r requirements.txt
 
 COPY app ./app
 
-RUN useradd --create-home appuser
+RUN useradd --create-home appuser && mkdir -p /hf && chown appuser /hf
+ENV HF_HOME=/hf
 USER appuser
 
 EXPOSE 8000

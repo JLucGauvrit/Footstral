@@ -429,6 +429,7 @@ export function recommendations(states, minute, subs, snoozed) {
         in: sub,
         entered: s.entered,
         reserve: r,
+        trend: trendTxt,
         eta: s.eta,
         etaText: eta,
         detail: `Réserve ${r} %, tendance ${trendTxt} pts sur 10 min. `
