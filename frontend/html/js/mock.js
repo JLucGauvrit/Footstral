@@ -9,7 +9,7 @@ export let MATCH_MINUTES = 95;      // remplacé par la durée du vrai match
 export const HORIZON = 20;          // minutes prévues par « Timestral »
 export const MAX_SUBS = 5;          // changements autorisés par match
 export const TEAMS = {
-  home: { name: "Équipe A", short: "EQA" },
+  home: { name: "Fulham FC", short: "FUL" },
   away: { name: "Adversaire", short: "ADV" },
 };
 export const GOALS = [
@@ -40,37 +40,48 @@ function smooth(seed, t) {
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const round1 = (v) => Math.round(v * 10) / 10;
 
-// ---------------------------------------------------------------- effectif
+// ---------------------------------------------------------------- effectif (Fulham FC)
 const STARTERS = [
-  { n: 1, pos: "GB", slot: [6, 34] },
-  { n: 2, pos: "DD", slot: [24, 58] },
-  { n: 4, pos: "DC", slot: [19, 42] },
-  { n: 5, pos: "DC", slot: [19, 26] },
-  { n: 3, pos: "DG", slot: [24, 10] },
-  { n: 6, pos: "MDC", slot: [36, 34] },
-  { n: 8, pos: "MC", slot: [47, 47] },
-  { n: 12, pos: "MC", slot: [47, 21] },
-  { n: 7, pos: "AD", slot: [66, 56] },
-  { n: 9, pos: "BU", slot: [72, 34] },
-  { n: 11, pos: "AG", slot: [66, 12] },
+  { n: 1, pos: "GB", name: "Bernd Leno", slot: [6, 34] },
+  { n: 2, pos: "DD", name: "Kenny Tete", slot: [24, 58] },
+  { n: 5, pos: "DC", name: "Joachim Andersen", slot: [19, 42] },
+  { n: 3, pos: "DC", name: "Calvin Bassey", slot: [19, 26] },
+  { n: 33, pos: "DG", name: "Antonee Robinson", slot: [24, 10] },
+  { n: 16, pos: "MDC", name: "Sander Berge", slot: [36, 34] },
+  { n: 17, pos: "MC", name: "Alex Iwobi", slot: [47, 47] },
+  { n: 32, pos: "MC", name: "Emile Smith Rowe", slot: [47, 21] },
+  { n: 14, pos: "AD", name: "Oscar Bobb", slot: [66, 56] },
+  { n: 9, pos: "BU", name: "Rodrigo Muniz", slot: [72, 34] },
+  { n: 11, pos: "AG", name: "Kevin", slot: [66, 12] },
 ];
 const BENCH = [
-  { n: 16, pos: "GB" }, { n: 13, pos: "DC" }, { n: 14, pos: "DD" }, { n: 10, pos: "MC" },
-  { n: 15, pos: "MDC" }, { n: 17, pos: "AD" }, { n: 19, pos: "BU" },
+  { n: 23, pos: "GB", name: "Benjamin Lecomte" },
+  { n: 4, pos: "DC", name: "Jorge Cuenca" },
+  { n: 21, pos: "DD", name: "Timothy Castagne" },
+  { n: 10, pos: "MC", name: "Tom Cairney" },
+  { n: 6, pos: "MDC", name: "Harrison Reed" },
+  { n: 30, pos: "AD", name: "Ryan Sessegnon" },
+  { n: 18, pos: "BU", name: "Jonah Kusi-Asare" },
 ];
 const OPP_SLOTS = [[6, 34], [24, 56], [20, 41], [20, 27], [24, 12], [44, 58], [42, 40], [42, 28], [44, 10], [63, 40], [63, 28]]
   .map(([x, y]) => [105 - x, y]);
 const LINE = { GB: "G", DD: "D", DC: "D", DG: "D", MDC: "M", MC: "M", AD: "A", BU: "A", AG: "A" };
 export const POS_LABEL = {
-  GB: "Gardienne", DD: "Latérale droite", DC: "Défenseure centrale", DG: "Latérale gauche",
-  MDC: "Milieu défensive", MC: "Milieu centrale", AD: "Ailière droite", BU: "Buteuse", AG: "Ailière gauche",
+  GB: "Gardien", DD: "Latéral droit", DC: "Défenseur central", DG: "Latéral gauche",
+  MDC: "Milieu défensif", MC: "Milieu central", AD: "Ailier droit", BU: "Avant-centre", AG: "Ailier gauche",
+};
+// Niveau habituel (0–100) : la hiérarchie du staff, indépendante de la forme du jour.
+const NIVEAU = {
+  1: 86, 2: 80, 5: 83, 3: 82, 33: 84, 16: 82, 17: 83, 32: 85, 14: 81, 9: 84, 11: 79,
+  23: 72, 4: 76, 21: 78, 10: 76, 6: 75, 30: 76, 18: 74,
 };
 // Quelques profils forcés pour que la démo raconte quelque chose.
 const OVERRIDES = {
-  12: { fatigue: 4, soreness: 3, sleepH: 6, sleepQ: 3, acwr: 1.46, stress: 4 },
-  7: { acwr: 1.42, soreness: 3 },
+  32: { fatigue: 4, soreness: 3, sleepH: 6, sleepQ: 3, acwr: 1.46, stress: 4 },
+  14: { acwr: 1.42, soreness: 3 },
   5: { soreness: 2, fatigue: 2, sleepH: 7.5 },
-  17: { fatigue: 1, soreness: 1, sleepH: 8.5, sleepQ: 4, acwr: 0.95 },
+  10: { fatigue: 1, soreness: 1, sleepH: 8.5, sleepQ: 4, acwr: 0.95 },
+  30: { fatigue: 1, soreness: 1, sleepH: 8.5, sleepQ: 4, acwr: 0.96 },
 };
 
 function formeScore(w) {
@@ -98,9 +109,10 @@ function makePlayer(base, starter) {
     n,
     pos: base.pos,
     line: LINE[base.pos],
-    name: `Joueuse ${n}`,
-    code: "A-" + Math.floor(r(8) * 65535).toString(16).padStart(4, "0").toUpperCase(),
+    name: base.name || `Joueur ${n}`,
+    code: "FUL-" + Math.floor(r(8) * 65535).toString(16).padStart(4, "0").toUpperCase(),
     starter,
+    niveau: NIVEAU[n] ?? 70,
     wellness: w,
     forme,
     k: (base.pos === "GB" ? 0.1 : 0.2 + 0.1 * r(9)) + (100 - forme) * 0.003,
@@ -115,6 +127,143 @@ export const PLAYERS = [
 export const byN = Object.fromEntries(PLAYERS.map((p) => [p.n, p]));
 const SLOT = Object.fromEntries(STARTERS.map((s) => [s.n, s.slot]));
 const SLOT_INDEX = new Map(STARTERS.map((s, i) => [s.slot, i]));   // la remplaçante reprend le poste
+
+// ---------------------------------------------------------------- composition de départ
+// XI[i] = n° de la joueuse alignée au poste i du 4-3-3 (ordre de STARTERS). Le staff la valide.
+export const DEFAULT_XI = STARTERS.map((s) => s.n);
+let XI = [...DEFAULT_XI];
+export const FORMATION = STARTERS.map((s) => ({ pos: s.pos, slot: s.slot }));
+export const startingXI = () => [...XI];
+
+/** Remplace la composition de départ (11 n° distincts, une gardienne au poste 0). */
+export function setStartingXI(ns) {
+  if (ns.length !== STARTERS.length || new Set(ns).size !== ns.length || !ns.every((n) => byN[n])) {
+    throw new Error("Composition invalide");
+  }
+  if (byN[ns[0]].pos !== "GB") throw new Error("Il faut une gardienne au poste de gardienne");
+  XI = [...ns];
+  const on = new Set(XI);
+  PLAYERS.forEach((p) => { p.starter = on.has(p.n); });
+}
+
+// Aptitude à jouer un poste : 1 au poste naturel, moins sur un poste voisin, 0 sinon.
+const FIT = {
+  GB: { GB: 1 },
+  DD: { DD: 1, DC: 0.85, DG: 0.8 },
+  DC: { DC: 1, DD: 0.85, DG: 0.85, MDC: 0.85 },
+  DG: { DG: 1, DC: 0.85, DD: 0.8 },
+  MDC: { MDC: 1, MC: 0.9, DC: 0.8 },
+  MC: { MC: 1, MDC: 0.9, AD: 0.75, AG: 0.75 },
+  AD: { AD: 1, AG: 0.85, BU: 0.85, MC: 0.75 },
+  BU: { BU: 1, AD: 0.85, AG: 0.85 },
+  AG: { AG: 1, AD: 0.85, BU: 0.85, MC: 0.75 },
+};
+export const fitFor = (p, slotPos) => FIT[slotPos][p.pos] || 0;
+const CONTINUITY = 2;   // bonus à la joueuse déjà alignée : on ne change pas pour un gain marginal
+
+/** Risque de blessure du jour, d'après la charge aiguë/chronique et le questionnaire. */
+export function injuryRisk(p) {
+  const w = p.wellness;
+  const penalty = Math.max(0, w.acwr - 1.3) * 80 + (w.soreness >= 4 ? 4 : 0) + (w.fatigue >= 4 ? 3 : 0);
+  const level = w.acwr > 1.3 || (w.fatigue >= 4 && w.soreness >= 3) ? "high"
+    : w.acwr > 1.2 || p.forme < 65 ? "medium" : "low";
+  return { penalty, level };
+}
+
+/** Points d'alerte lisibles pour le staff. */
+export function concerns(p, versus = null) {
+  const w = p.wellness, v = versus && versus.wellness, out = [];
+  // Avec `versus` (la remplaçante), on ne garde que ce qui la distingue vraiment : un point
+  // qu'elle partage ou sur lequel elle est moins bien n'est pas une raison du changement.
+  if (p.forme < 60 && !(versus && versus.forme < 60)) out.push(`forme basse (${p.forme})`);
+  if (w.acwr > 1.3 && !(v && v.acwr >= w.acwr)) out.push(`charge aiguë/chronique élevée (${w.acwr.toFixed(2).replace(".", ",")})`);
+  if (w.fatigue >= 4 && !(v && v.fatigue >= w.fatigue)) out.push(`fatigue ressentie ${w.fatigue}/5`);
+  if (w.soreness >= 4 && !(v && v.soreness >= w.soreness)) out.push(`courbatures ${w.soreness}/5`);
+  if (w.sleepH < 6.5 && !(v && v.sleepH <= w.sleepH)) out.push(`${String(w.sleepH).replace(".", ",")} h de sommeil`);
+  return out;
+}
+
+/** Valeur d'une joueuse à un poste : moitié niveau habituel, moitié forme du jour, moins le risque. */
+export function slotValue(p, slotPos, current = false) {
+  const fit = fitFor(p, slotPos);
+  if (!fit) return -Infinity;
+  return fit * (0.5 * p.niveau + 0.5 * p.forme) - injuryRisk(p).penalty + (current ? CONTINUITY : 0);
+}
+
+// Affectation optimale (méthode hongroise, minimisation) : n lignes ≤ m colonnes.
+function hungarian(cost) {
+  const n = cost.length, m = cost[0].length, INF = 1e12;
+  const u = new Array(n + 1).fill(0), v = new Array(m + 1).fill(0);
+  const p = new Array(m + 1).fill(0), way = new Array(m + 1).fill(0);
+  for (let i = 1; i <= n; i++) {
+    p[0] = i;
+    let j0 = 0;
+    const minv = new Array(m + 1).fill(INF), used = new Array(m + 1).fill(false);
+    do {
+      used[j0] = true;
+      const i0 = p[j0];
+      let delta = INF, j1 = 0;
+      for (let j = 1; j <= m; j++) {
+        if (used[j]) continue;
+        const cur = cost[i0 - 1][j - 1] - u[i0] - v[j];
+        if (cur < minv[j]) { minv[j] = cur; way[j] = j0; }
+        if (minv[j] < delta) { delta = minv[j]; j1 = j; }
+      }
+      for (let j = 0; j <= m; j++) {
+        if (used[j]) { u[p[j]] += delta; v[j] -= delta; } else minv[j] -= delta;
+      }
+      j0 = j1;
+    } while (p[j0] !== 0);
+    do { const j1 = way[j0]; p[j0] = p[j1]; j0 = j1; } while (j0);
+  }
+  const row = new Array(n).fill(-1);
+  for (let j = 1; j <= m; j++) if (p[j]) row[p[j] - 1] = j - 1;
+  return row;
+}
+
+/**
+ * Composition proposée : maximise la somme des valeurs poste par poste sur tout l'effectif.
+ * Renvoie les 11 postes, les changements par rapport à la composition actuelle et un indice d'équipe.
+ */
+export function proposeXI() {
+  const current = startingXI();
+  const BIG = 1e6;
+  const cost = STARTERS.map((s, i) => PLAYERS.map((p) => {
+    const v = slotValue(p, s.pos, current[i] === p.n);
+    return Number.isFinite(v) ? -v : BIG;
+  }));
+  const pick = hungarian(cost);
+  const proposed = pick.map((j) => PLAYERS[j].n);
+  const value = (xi) => xi.reduce((a, n, i) => a + slotValue(byN[n], STARTERS[i].pos), 0) / xi.length;
+  const at = (xi, i) => slotValue(byN[xi[i]], STARTERS[i].pos);
+  // Changements à l'échelle des joueuses : une entrante prend le poste i ; la titulaire de ce poste
+  // sort, ou glisse à un autre poste dont la titulaire sort, etc. On suit la chaîne jusqu'à la sortante.
+  const changes = [];
+  proposed.forEach((n, i) => {
+    if (current.includes(n)) return;                 // pas une entrante (déjà titulaire)
+    const moves = [];
+    let slot = i, gain = at(proposed, i) - at(current, i);
+    while (proposed.includes(current[slot])) {
+      const next = proposed.indexOf(current[slot]);
+      moves.push({ player: byN[current[slot]], from: STARTERS[slot].pos, to: STARTERS[next].pos });
+      slot = next;
+      gain += at(proposed, slot) - at(current, slot);
+    }
+    const out = byN[current[slot]], inn = byN[n];
+    changes.push({
+      slot: i, pos: STARTERS[i].pos, out, in: inn, moves,
+      gain: Math.round(gain),
+      why: concerns(out, inn),
+      fit: fitFor(inn, STARTERS[i].pos),
+    });
+  });
+  return {
+    proposed,
+    current,
+    changes,
+    index: { current: Math.round(value(current)), proposed: Math.round(value(proposed)) },
+  };
+}
 
 // ---------------------------------------------------------------- séries en match
 /** Réserve (% de l'intensité habituelle) après `played` minutes de jeu. */
@@ -162,7 +311,7 @@ function etaBelow(points, key, threshold) {
 
 /** Composition à la minute `minute`, en appliquant les changements déjà faits. */
 export function lineupAt(minute, subs) {
-  const lineup = STARTERS.map((s) => ({ player: byN[s.n], slot: s.slot, entered: 0 }));
+  const lineup = XI.map((n, i) => ({ player: byN[n], slot: STARTERS[i].slot, entered: 0 }));
   [...subs].filter((s) => s.minute <= minute).sort((a, b) => a.minute - b.minute).forEach((sub) => {
     const i = lineup.findIndex((e) => e.player.n === sub.out);
     if (i >= 0) lineup[i] = { player: byN[sub.in], slot: lineup[i].slot, entered: sub.minute };
@@ -228,9 +377,13 @@ export function awayPositions(t) {
 export function freshestBench(line, subs, taken = new Set()) {
   if (subs.length + taken.size >= MAX_SUBS) return null;
   const used = new Set([...subs.flatMap((s) => [s.in, s.out]), ...taken]);
-  const pool = PLAYERS.filter((p) => !p.starter && !used.has(p.n) && p.pos !== "GB");
+  // Jamais une joueuse sous le seuil le matin ni nettement exposée à la blessure (celles que
+  // l'avant-match écarte) ; à forme égale, le risque de blessure départage.
+  const pool = PLAYERS.filter((p) => !p.starter && !used.has(p.n) && p.pos !== "GB"
+    && p.forme >= THRESHOLD && injuryRisk(p).penalty < 5);
   const sameLine = pool.filter((p) => p.line === line);
-  return [...(sameLine.length ? sameLine : pool)].sort((a, b) => b.forme - a.forme)[0] || null;
+  const ready = (p) => p.forme - injuryRisk(p).penalty;
+  return [...(sameLine.length ? sameLine : pool)].sort((a, b) => ready(b) - ready(a))[0] || null;
 }
 
 /** Phrase complète sur l'échéance, sans doublon « sous le seuil ». */
@@ -279,9 +432,9 @@ export function recommendations(states, minute, subs, snoozed) {
         eta: s.eta,
         etaText: eta,
         detail: `Réserve ${r} %, tendance ${trendTxt} pts sur 10 min. `
-          + `${sub.name} est la plus fraîche du banc à ce poste (forme ${sub.forme}).`,
+          + `${sub.name} est le plus frais du banc à ce poste (forme ${sub.forme}).`,
         reason: `Réserve ${r} %, tendance ${trendTxt} pts sur 10 min. ${etaPhrase(s.eta)}. `
-          + `${sub.name} est la plus fraîche du banc à ce poste (forme ${sub.forme}).`,
+          + `${sub.name} est le plus frais du banc à ce poste (forme ${sub.forme}).`,
       };
     })
     .filter(Boolean);

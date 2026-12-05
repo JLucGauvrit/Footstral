@@ -1,37 +1,41 @@
-// Terrain vu de dessus (105 × 68 m). La joueuse « focalisée » (survolée, sinon la plus
-// entamée) est mise en avant : halo et étiquette.
+// Terrain vu de dessus (105 × 68 m). Tracé réglementaire, jauge circulaire de réserve et étiquette tactique au survol.
 import { ballAt, homePosition, awayPositions } from "./mock.js";
 
 const STRIPES = Array.from({ length: 10 }, (_, i) =>
-  `<rect x="${i * 10.5}" y="0" width="10.5" height="68" fill="${i % 2 ? "#1b4a32" : "#174129"}"/>`).join("");
+  `<rect x="${i * 10.5}" y="0" width="10.5" height="68" fill="${i % 2 ? "#1b442c" : "#173c26"}"/>`).join("");
 
 const MARKINGS = `
-  <defs>
-    <radialGradient id="vig" cx="50%" cy="50%" r="72%">
-      <stop offset="55%" stop-color="#000" stop-opacity="0"/>
-      <stop offset="100%" stop-color="#000" stop-opacity=".42"/>
-    </radialGradient>
-    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1.1"/></filter>
-  </defs>
-  <rect x="-4" y="-4" width="113" height="76" fill="#123222"/>
+  <rect x="-4" y="-4" width="113" height="76" fill="#0e2618"/>
   ${STRIPES}
-  <rect x="0" y="0" width="105" height="68" fill="url(#vig)"/>
+  <rect class="goal-net" x="-2.2" y="30.34" width="2.2" height="7.32"/>
+  <rect class="goal-net" x="105" y="30.34" width="2.2" height="7.32"/>
   <g class="lines">
     <rect x="0" y="0" width="105" height="68"/>
     <line x1="52.5" y1="0" x2="52.5" y2="68"/>
     <circle cx="52.5" cy="34" r="9.15"/>
-    <rect x="0" y="13.85" width="16.5" height="40.3"/>
-    <rect x="88.5" y="13.85" width="16.5" height="40.3"/>
-    <rect x="0" y="24.85" width="5.5" height="18.3"/>
-    <rect x="99.5" y="24.85" width="5.5" height="18.3"/>
+    <circle class="spot" cx="52.5" cy="34" r="0.38"/>
+    <rect x="0" y="13.84" width="16.5" height="40.32"/>
+    <rect x="88.5" y="13.84" width="16.5" height="40.32"/>
+    <rect x="0" y="24.84" width="5.5" height="18.32"/>
+    <rect x="99.5" y="24.84" width="5.5" height="18.32"/>
+    <circle class="spot" cx="11" cy="34" r="0.35"/>
+    <circle class="spot" cx="94" cy="34" r="0.35"/>
+    <path d="M 16.5 26.69 A 9.15 9.15 0 0 1 16.5 41.31"/>
+    <path d="M 88.5 26.69 A 9.15 9.15 0 0 0 88.5 41.31"/>
+    <path d="M 1 0 A 1 1 0 0 1 0 1"/>
+    <path d="M 0 67 A 1 1 0 0 1 1 68"/>
+    <path d="M 104 0 A 1 1 0 0 0 105 1"/>
+    <path d="M 105 67 A 1 1 0 0 0 104 68"/>
   </g>`;
 
 const f2 = (v) => v.toFixed(2);
+const ARC_R = 2.55;
+const ARC_CIRC = 2 * Math.PI * ARC_R;
 
 export function pitchSVG(states, t, focusN) {
-  let s = `<svg viewBox="-4 -4 113 76" class="pitch" role="img" aria-label="Positions des joueuses sur le terrain">${MARKINGS}`;
+  let s = `<svg viewBox="-4 -4 113 76" class="pitch" role="img" aria-label="Positions des joueurs sur le terrain">${MARKINGS}`;
   for (const [x, y] of awayPositions(t)) {
-    s += `<circle class="opp" cx="${f2(x)}" cy="${f2(y)}" r="1.5"/>`;
+    s += `<circle class="opp" cx="${f2(x)}" cy="${f2(y)}" r="1.45"/>`;
   }
   const pos = states.map((st) => ({ st, p: homePosition(st, t) }));
   const focus = pos.find((o) => o.st.player.n === focusN);
@@ -39,28 +43,61 @@ export function pitchSVG(states, t, focusN) {
   for (const { st, p: [x, y] } of pos) {
     const fresh = st.status === "ok" && st.reserve >= 85 ? " fresh" : "";
     const isFocus = focus && focus.st === st;
+    const pct = Math.max(0, Math.min(100, st.reserve)) / 100;
+    const dash = (pct * ARC_CIRC).toFixed(2);
     s += `<g class="pl ${st.status}${fresh}${isFocus ? " focus" : ""}" data-n="${st.player.n}">`;
     if (isFocus) {
-      s += `<circle class="aura" cx="${f2(x)}" cy="${f2(y)}" r="3.7" filter="url(#glow)"/>`;
+      s += `<circle class="ring3" cx="${f2(x)}" cy="${f2(y)}" r="3.6"/>`;
       s += `<circle class="ring2" cx="${f2(x)}" cy="${f2(y)}" r="3.15"/>`;
     }
-    s += `<circle class="ring" cx="${f2(x)}" cy="${f2(y)}" r="2.55"/>`;
+    s += `<circle class="track" cx="${f2(x)}" cy="${f2(y)}" r="${ARC_R}"/>`;
+    s += `<circle class="arc" cx="${f2(x)}" cy="${f2(y)}" r="${ARC_R}" stroke-dasharray="${dash} ${ARC_CIRC.toFixed(2)}" transform="rotate(-90 ${f2(x)} ${f2(y)})"/>`;
     s += `<circle class="dot" cx="${f2(x)}" cy="${f2(y)}" r="2"/>`;
-    s += `<text class="num" x="${f2(x)}" y="${f2(y + 0.7)}">${st.player.n}</text></g>`;
+    s += `<text class="num" x="${f2(x)}" y="${f2(y + 0.68)}">${st.player.n}</text></g>`;
   }
 
+  const [ballX, ballY] = ballAt(t);
+  s += `<circle class="ball" cx="${f2(ballX)}" cy="${f2(ballY)}" r="0.85"/>`;
+
+  // Étiquette tactique centrée au-dessus de la joueuse survolée (en dessous si près du bord haut).
   if (focus) {
     const [x, y] = focus.p;
-    const w = 15.5, h = 5.2;
-    const left = x - w - 4 > -3;              // étiquette à gauche si la place le permet
-    const bx = left ? x - w - 4 : x + 4;
-    const by = y - h / 2;
-    s += `<g class="callout"><rect x="${f2(bx)}" y="${f2(by)}" width="${w}" height="${h}" rx="1"/>`;
-    s += `<path d="M${f2(bx + w / 2 - 1.1)} ${f2(by + h)} L${f2(bx + w / 2)} ${f2(by + h + 1.2)} L${f2(bx + w / 2 + 1.1)} ${f2(by + h)} Z"/>`;
-    s += `<text x="${f2(bx + w / 2)}" y="${f2(by + 3.55)}">n°${focus.st.player.n} · ${Math.round(focus.st.reserve)} %</text></g>`;
+    const label = `#${focus.st.player.n} ${focus.st.player.pos} · ${Math.round(focus.st.reserve)} %`;
+    const w = 23.5, h = 5.4, gap = 4.6, tip = 1.2;
+    const above = y - gap - h > -3.5;
+    const bx = Math.max(-3.5, Math.min(108.5 - w, x - w / 2));
+    const by = above ? y - gap - h : y + gap;
+    const edge = above ? by + h : by;
+    const point = above ? edge + tip : edge - tip;
+    s += `<g class="callout"><rect x="${f2(bx)}" y="${f2(by)}" width="${w}" height="${h}" rx="0.8"/>`;
+    s += `<rect class="callout-accent ${focus.st.status}" x="${f2(bx)}" y="${f2(by)}" width="1.1" height="${h}" rx="0.4"/>`;
+    s += `<path d="M${f2(x - 1.1)} ${f2(edge)} L${f2(x)} ${f2(point)} L${f2(x + 1.1)} ${f2(edge)} Z"/>`;
+    s += `<text x="${f2(bx + w / 2 + 0.4)}" y="${f2(by + 3.55)}">${label}</text></g>`;
   }
+  return s + "</svg>";
+}
 
-  const [bx, by] = ballAt(t);
-  s += `<circle class="ball" cx="${f2(bx)}" cy="${f2(by)}" r="0.85"/>`;
+/**
+ * Composition sur le terrain (avant match) : chaque poste du 4-3-3 avec sa joueuse,
+ * la jauge de forme du matin et, en surbrillance, les postes que la proposition change.
+ * `players` : [{ n, x, y, forme, level, label, changed }].
+ */
+export function lineupSVG(players) {
+  let s = `<svg viewBox="-4 -4 113 76" class="pitch lineup" role="group" aria-label="Composition de départ sur le terrain">${MARKINGS}`;
+  for (const pl of players) {
+    const { x, y } = pl;
+    const dash = (Math.max(0, Math.min(100, pl.forme)) / 100 * ARC_CIRC).toFixed(2);
+    s += `<g class="pl ${pl.level}${pl.changed ? " focus changed" : ""}" data-n="${pl.n}" tabindex="0" role="link" aria-label="${pl.aria}">`;
+    if (pl.changed) {
+      s += `<circle class="ring3" cx="${f2(x)}" cy="${f2(y)}" r="3.6"/>`;
+      s += `<circle class="ring2" cx="${f2(x)}" cy="${f2(y)}" r="3.15"/>`;
+    }
+    s += `<circle class="focus-ring" cx="${f2(x)}" cy="${f2(y)}" r="4.2"/>`;
+    s += `<circle class="track" cx="${f2(x)}" cy="${f2(y)}" r="${ARC_R}"/>`;
+    s += `<circle class="arc" cx="${f2(x)}" cy="${f2(y)}" r="${ARC_R}" stroke-dasharray="${dash} ${ARC_CIRC.toFixed(2)}" transform="rotate(-90 ${f2(x)} ${f2(y)})"/>`;
+    s += `<circle class="dot" cx="${f2(x)}" cy="${f2(y)}" r="2"/>`;
+    s += `<text class="num" x="${f2(x)}" y="${f2(y + 0.68)}">${pl.n}</text>`;
+    s += `<text class="pl-label" x="${f2(x)}" y="${f2(y + 5.4)}">${pl.label}</text></g>`;
+  }
   return s + "</svg>";
 }

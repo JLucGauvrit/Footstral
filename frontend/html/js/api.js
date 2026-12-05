@@ -20,6 +20,21 @@ export async function sendFeedback(reco, decision) {
   }
 }
 
+/** Décision du staff sur la composition proposée avant le match (score Langfuse côté backend). */
+export async function sendLineupFeedback(proposal, decision) {
+  if (!LIVE_API) return { ok: true, demo: true };
+  try {
+    const r = await fetch("/api/lineup/feedback", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ decision, proposed: proposal.proposed, current: proposal.current }),
+    });
+    return { ok: r.ok };
+  } catch {
+    return { ok: false };
+  }
+}
+
 /** État des services, pour les voyants du bandeau. */
 export async function checkServices() {
   const checks = [
