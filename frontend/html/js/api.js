@@ -4,6 +4,20 @@
 
 const params = new URLSearchParams(location.search);
 export const LIVE_API = params.has("api");
+const API_BASE = location.hostname === "localhost" && location.port === "8080" ? "http://127.0.0.1:8000" : "";
+
+export async function forecastSoccerMon(sensorAsOf, signal) {
+  const response = await fetch(API_BASE + "/api/replay/forecast", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sensor_as_of: sensorAsOf }),
+    cache: "no-store",
+    signal,
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : `API ${response.status}`);
+  return result;
+}
 
 /** Décision du coach sur une recommandation : devient un score Langfuse côté backend. */
 export async function sendFeedback(reco, decision) {

@@ -145,6 +145,26 @@ curl -sS -X POST http://127.0.0.1:8000/api/replay/metrica/forecast \
 - History restarts at half-time and whenever a real substitution happens at that position. The endpoint returns `422` until the current segment has four valid windows.
 - `player_id` identifies the Metrica starter when known. Substitutes are tracked by position, because the frontend binary does not include their identifiers.
 
+### Prior-match index from IDSSE
+
+The IDSSE loader uses the `PersonId` from the official match sheet to link each track to its player. For each match, put the three XML files of the release in `--data`, named `J03WOH.xml`, `J03WOH-events.xml` and `J03WOH-tracking.xml`, and so on. [IDSSE release and files](https://figshare.com/articles/dataset/An_integrated_dataset_of_spatiotemporal_and_event_data_in_elite_soccer/28196177)
+
+```bash
+PYTHONPATH=backend uv run --no-project --python 3.13 --with-requirements backend/requirements-replay.txt \
+  python -m app.idsse_index --data .tmp/codex/prior-matches \
+  --database .tmp/codex/prior-matches/clickhouse J03WOH J03WOY J03WPY
+```
+
+The ClickHouse index orders windows by player, fixture date, match, period and game time. Distance is the sum of displacements between consecutive positions of the 25 Hz tracking. It stays unknown below 99% coverage, and period starts and ends bound the computation. The `prior_fixtures` query selects fixtures that ended before the current match's kick-off, and observations whose window has ended at the cutoff. Timestamps act as the replay's simulated availability.
+
+```bash
+PYTHONPATH=backend uv run --no-project --python 3.13 --with-requirements backend/requirements-replay.txt \
+  python -m app.idsse_backtest --database .tmp/codex/prior-matches/clickhouse \
+  --match DFL-MAT-J03WPY --output .tmp/codex/prior-matches/backtest.json
+```
+
+On the same start points, spaced five minutes apart, the test compares Timestral-28M fed with the current half, with the current match, and with the current match enriched by the same player's median profile over prior fixtures. The profile is aligned by period and 30-second window. The score reports the number of cases and players, the absolute error per window and in total, q10–q90 coverage, and the spread of the medians. Observations from the held-out match after the cutoff are used for scoring.
+
 ## Agent benchmark
 
 A Gradio app at http://localhost:7860 (`BENCH_PORT`) calls `POST /api/agent/run` just like the frontend does.
