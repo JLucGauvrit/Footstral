@@ -1,6 +1,7 @@
 import * as M from "./mock.js";
 import { seriesChart, sparkline } from "./charts.js";
 import { pitchSVG } from "./pitch.js";
+import { avatar } from "./avatar.js";
 import { sendFeedback, checkServices, LIVE_API } from "./api.js";
 
 const $ = (sel, el = document) => el.querySelector(sel);
@@ -11,7 +12,6 @@ const STATUS = {
   watch: { label: "À surveiller", cls: "watch" },
   out: { label: "À sortir", cls: "out" },
 };
-const SPEEDS = [10, 30, 60];
 const SNOOZE_MIN = 5;
 const LOCK_MS = 600;       // délai anti double-clic après une décision
 
@@ -30,6 +30,7 @@ const state = {
   subs: [],                // { out, in, minute }
   snoozed: new Map(),      // n° -> { from, until } : fenêtre où l'alerte est ignorée
   pinned: null,            // n° de la joueuse affichée sur la carte de changement
+  hoverN: null,            // joueuse survolée sur le terrain
   decisions: [],           // { minute, out, in, decision }
   starred: new Set([12]),
   announced: new Set(),
@@ -55,21 +56,24 @@ function score(minute) {
   return s;
 }
 
-// ---------------------------------------------------------------- bandeau et lecture
+// ---------------------------------------------------------------- bandeau
 function renderTop() {
   const m = state.snap.minute;
   const sc = score(m);
-  $("#score").innerHTML = `
+  setHTML($("#score"), `
     <span class="team">${M.TEAMS.home.short}</span>
-    <span class="goals">${sc.home}<i>–</i>${sc.away}</span>
+    <span class="goals">${sc.home}<i>-</i>${sc.away}</span>
     <span class="team">${M.TEAMS.away.short}</span>
-    <span class="minute">${m}'</span>`;
+    <span class="minute">${m}'</span>`);
   const alerts = state.snap.recos.length;
-  const tab = $('[data-nav="match"]');
-  tab.dataset.alerts = alerts || "";
-  tab.setAttribute("aria-label", alerts ? `Match en direct, ${alerts} alerte${alerts > 1 ? "s" : ""}` : "Match en direct");
+  const bell = $("#bell");
+  bell.setAttribute("aria-label", alerts ? `${alerts} alerte${alerts > 1 ? "s" : ""} de changement` : "Aucune alerte");
+  const badge = $(".badge", bell);
+  badge.hidden = !alerts;
+  badge.textContent = alerts ? String(alerts) : "";
 }
 
+// ---------------------------------------------------------------- lecture et timeline
 function renderClock() {
   const total = Math.floor(state.clock);
   const mm = String(Math.floor(total / 60)).padStart(2, "0");
@@ -77,6 +81,7 @@ function renderClock() {
   $("#clock").textContent = `${mm}:${ss}`;
   const range = $("#seek");
   if (!seeking) range.value = total;
+  range.style.setProperty("--p", `${(Number(range.value) / Number(range.max)) * 100}%`);
 }
 
 function renderReplayControls() {
@@ -88,21 +93,48 @@ function renderReplayControls() {
   });
 }
 
-// ---------------------------------------------------------------- carte de changement
-const kit = (n, cls) => `<span class="kit ${cls}" aria-hidden="true">${n}</span>`;
+// Événements posés sur la timeline : buts, premières alertes, changements, alertes ignorées.
+let marksKey = "";
+function renderMarks() {
+  const key = JSON.stringify([state.subs, state.decisions.length]);
+  if (key === marksKey) return;
+  marksKey = key;
+  const ev = [];
+  M.GOALS.forEach((g) => ev.push({ m: g.minute, cls: g.side === "home" ? "goal" : "goal-away", label: `But ${M.TEAMS[g.side].short}, ${g.minute}e` }));
+  const seen = new Set();
+  for (let m = 0; m <= M.MATCH_MINUTES; m++) {
+    for (const e of M.lineupAt(m, state.subs)) {
+      if (e.player.pos === "GB" || seen.has(e.player.n)) continue;
+      if (M.playerState(e, m).status === "out") {
+        seen.add(e.player.n);
+        ev.push({ m, cls: "alert", label: `Alerte n°${e.player.n}, ${m}e` });
+      }
+    }
+  }
+  state.subs.forEach((s) => ev.push({ m: s.minute, cls: "sub", label: `Changement n°${s.out} ⇄ n°${s.in}, ${s.minute}e` }));
+  state.decisions.filter((d) => d.decision === "snooze")
+    .forEach((d) => ev.push({ m: d.minute, cls: "snooze", label: `Alerte n°${d.out} ignorée, ${d.minute}e` }));
+  $("#marks").innerHTML = ev.map((e) =>
+    `<span class="mark ${e.cls}" style="--x:${e.m / M.MATCH_MINUTES}" title="${esc(e.label)}"></span>`).join("");
+}
 
-function subRow(p, kind, value, level) {
-  const label = kind === "out" ? "Sort" : "Entre";
+// ---------------------------------------------------------------- carte de changement
+const SWAP = `<span class="swap" aria-hidden="true"><svg viewBox="0 0 28 20" width="28" height="20">
+  <path d="M3 3 C8 3 10 6 10 12 L10 16" fill="none" stroke="#e5493f" stroke-width="2" stroke-linecap="round"/><path d="M6.6 13 L10 16.6 L13.4 13" fill="none" stroke="#e5493f" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M18 17 L18 7 C18 5 20 4 25 4" fill="none" stroke="#3dbb74" stroke-width="2" stroke-linecap="round"/><path d="M14.6 10 L18 6.4 L21.4 10" fill="none" stroke="#3dbb74" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+</svg></span>`;
+
+function subRow(p, kind, value) {
   return `
     <a class="sub-row ${kind}" href="#/joueuse/${p.n}">
-      <span class="sub-dir">${label}</span>
-      ${kit(p.n, kind)}
+      <span class="sub-dir">${kind === "out" ? "Sort" : "Entre"}</span>
+      ${avatar(p.n, kind, 40)}
       <span class="sub-who"><b>${esc(p.name)}</b><small>${esc(M.POS_LABEL[p.pos])}</small></span>
-      <span class="sub-val"><b>${value.text}</b><span class="bar ${level}" style="--v:${Math.round(value.v)}"><i></i></span></span>
+      <span class="sub-val"><b>${value.text}</b><span class="bar ${kind}" style="--v:${Math.round(value.v)}"><i></i></span></span>
     </a>`;
 }
 
-function boardHTML(recos, { compact = false } = {}) {
+function boardHTML(recos) {
   if (!recos.length) {
     const outfield = state.snap.states.filter((s) => s.player.pos !== "GB");
     const tired = outfield.filter((s) => s.status === "out");
@@ -112,50 +144,44 @@ function boardHTML(recos, { compact = false } = {}) {
     if (tired.length) {
       const why = done >= M.MAX_SUBS ? `les ${M.MAX_SUBS} changements sont faits` : "plus de remplaçante disponible";
       note = `${tired.length} joueuse${tired.length > 1 ? "s" : ""} à bout, mais ${why}.`;
-    } else if (watch && !compact) {
+    } else if (watch) {
       note += ` La plus entamée : <a href="#/joueuse/${watch.player.n}">n°${watch.player.n}</a>, réserve ${pct(watch.reserve)}.`;
     }
     return `
-      <section class="board calm" aria-label="Changements conseillés">
-        <header class="board-top"><h2>Changements</h2><span class="board-count muted">${done}/${M.MAX_SUBS} faits</span></header>
+      <section class="panel board calm" aria-label="Changements conseillés">
+        <header class="panel-head"><h2>Changements</h2><span class="meta">${done}/${M.MAX_SUBS} effectués</span></header>
         <p class="board-note">${note}</p>
       </section>`;
   }
   const r = recos.find((x) => x.out.n === state.pinned) || recos[0];
-  if (!compact) state.pinned = r.out.n;
-  const formeLevel = r.in.forme >= 75 ? "ok" : r.in.forme >= 60 ? "watch" : "out";
+  state.pinned = r.out.n;
+  const others = recos.length - 1;
   return `
-    <section class="board alert" aria-label="Changement conseillé">
-      <header class="board-top">
-        <h2>Changement conseillé</h2>
-        <span class="board-min">${r.minute}'</span>
-        ${recos.length > 1 ? `<span class="board-count">+${recos.length - 1} autre${recos.length > 2 ? "s" : ""} alerte${recos.length > 2 ? "s" : ""}</span>` : ""}
+    <section class="panel board alert" aria-label="Changement conseillé">
+      <header class="panel-head">
+        <h2>Changement conseillé <span class="board-min">${r.minute}'</span></h2>
+        ${others ? `<span class="board-count">+${others} autre${others > 1 ? "s" : ""} alerte${others > 1 ? "s" : ""}</span>` : ""}
       </header>
       <div class="sub-pair">
-        ${subRow(r.out, "out", { text: `Réserve ${r.reserve} %`, v: r.reserve }, "out")}
-        ${subRow(r.in, "in", { text: `Forme ${r.in.forme}`, v: r.in.forme }, formeLevel)}
+        ${subRow(r.out, "out", { text: `Réserve ${r.reserve} %`, v: r.reserve })}
+        ${subRow(r.in, "in", { text: `Forme ${r.in.forme}`, v: r.in.forme })}
+        ${SWAP}
       </div>
       <p class="board-eta">${M.etaPhrase(r.eta, { html: true })}</p>
-      ${compact ? "" : `<p class="board-reason">${esc(r.detail)}</p>`}
+      <p class="board-reason">${esc(r.detail)}</p>
       <div class="board-actions">
-        <button class="btn primary" data-act="accept" data-out="${r.out.n}">Valider le changement</button>
-        <button class="btn" data-act="snooze" data-out="${r.out.n}">Ignorer ${SNOOZE_MIN} min</button>
+        <button class="btn go" data-act="accept" data-out="${r.out.n}">Valider le changement</button>
+        <button class="btn ghost" data-act="snooze" data-out="${r.out.n}">Ignorer ${SNOOZE_MIN} min</button>
         <button class="btn link" data-act="why" data-out="${r.out.n}">Pourquoi ?</button>
       </div>
     </section>`;
 }
 
-function decisionsHTML() {
+function decisionsLine() {
   const d = state.decisions;
+  if (!d.length) return "Chaque décision du staff devient un score Langfuse.";
   const agreed = d.filter((x) => x.decision === "accept").length;
-  return `
-    <header class="panel-head"><h2>Décisions du staff</h2>
-      <span class="meta">${d.length ? `Accord avec l'IA : ${agreed} sur ${d.length}` : "Chaque décision devient un score Langfuse"}</span></header>
-    ${d.length ? `<ul class="log">${[...d].sort((a, b) => b.minute - a.minute).map((x) => `
-      <li><span class="log-min">${x.minute}'</span>
-        <span>n°${x.out} ⇄ n°${x.in}</span>
-        <span class="chip ${x.decision === "accept" ? "ok" : "watch"}">${x.decision === "accept" ? "Validé" : "Ignoré"}</span></li>`).join("")}</ul>`
-    : `<p class="empty">Validez ou ignorez une alerte : la décision s'affiche ici.</p>`}`;
+  return `${d.length} décision${d.length > 1 ? "s" : ""} du staff · accord avec l'IA ${agreed}/${d.length}`;
 }
 
 // ---------------------------------------------------------------- vue match
@@ -164,7 +190,7 @@ function mountMatch() {
     <div class="match-grid">
       <section class="panel pitch-panel">
         <header class="panel-head"><h2>Terrain</h2><span class="meta">Positions GPS rejouées · cliquez une joueuse pour sa fiche</span></header>
-        <div id="pitch"></div>
+        <div id="pitch" class="pitch-box"></div>
         <p class="legend">
           <span><i class="sw ok"></i>Réserve correcte</span>
           <span><i class="sw watch"></i>À surveiller</span>
@@ -174,19 +200,44 @@ function mountMatch() {
       </section>
       <div class="side">
         <div id="board"></div>
-        <section class="panel">
+        <section class="panel reserve-panel">
           <header class="panel-head"><h2>Réserve des joueuses</h2><span class="meta">Seuil ${M.THRESHOLD} % · tri par urgence</span></header>
-          <ol id="squad" class="squad-list"></ol>
+          <ol id="squad" class="res-list"></ol>
+          <p id="decisions" class="panel-foot"></p>
         </section>
-        <section class="panel" id="decisions"></section>
       </div>
     </div>`;
-  // pointerdown : le terrain est redessiné en continu, un « click » perdrait sa cible.
-  $("#pitch").addEventListener("pointerdown", (e) => {
-    if (e.button !== 0) return;
-    const g = e.target.closest("[data-n]");
-    if (g) location.hash = `#/joueuse/${g.dataset.n}`;
+  const pitch = $("#pitch");
+  const nearest = (e) => {
+    const svg = pitch.querySelector("svg");
+    if (!svg || !state.snap) return null;
+    const pt = new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.getScreenCTM().inverse());
+    let best = null, bd = 4.5;
+    for (const st of state.snap.states) {
+      const [x, y] = M.homePosition(st, state.clock / 60);
+      const d = Math.hypot(x - pt.x, y - pt.y);
+      if (d < bd) { bd = d; best = st.player.n; }
+    }
+    return best;
+  };
+  pitch.addEventListener("pointermove", (e) => {
+    const n = nearest(e);
+    pitch.classList.toggle("hovering", n !== null);
+    if (n !== state.hoverN) { state.hoverN = n; drawPitch(true); }
   });
+  pitch.addEventListener("pointerleave", () => { state.hoverN = null; pitch.classList.remove("hovering"); drawPitch(true); });
+  // pointerdown : le terrain est redessiné en continu, un « click » perdrait sa cible.
+  pitch.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    const n = nearest(e);
+    if (n !== null) location.hash = `#/joueuse/${n}`;
+  });
+}
+
+function focusPlayer() {
+  if (state.hoverN && state.snap.byN[state.hoverN]) return state.hoverN;
+  const field = state.snap.states.filter((s) => s.player.pos !== "GB").sort((a, b) => a.reserve - b.reserve);
+  return field[0] ? field[0].player.n : null;
 }
 
 function updateMatch() {
@@ -196,34 +247,37 @@ function updateMatch() {
     const rank = { out: 0, watch: 1, ok: 2 };
     const rows = [...snap.states].sort((a, b) => rank[a.status] - rank[b.status] || a.reserve - b.reserve);
     setHTML($("#squad"), rows.map((s) => {
-      const eta = M.formatEta(s.eta);
       const st = STATUS[s.status];
+      const kit = s.player.n === state.pinned && snap.recos.length ? "out" : "home";
+      const eta = s.status === "ok" ? "" : M.formatEta(s.eta).main;
       return `<li>
-        <a class="squad-row" href="#/joueuse/${s.player.n}" data-focus="row-${s.player.n}">
-          <span class="num">${s.player.n}</span>
+        <a class="res-row" href="#/joueuse/${s.player.n}" data-focus="row-${s.player.n}">
+          ${avatar(s.player.n, kit, 38)}
           <span class="who"><b>${esc(s.player.name)}</b><small>${s.player.pos}${s.entered ? ` · entrée ${s.entered}'` : ""}${state.starred.has(s.player.n) ? " · ★" : ""}</small></span>
-          <span class="bar ${st.cls}" style="--v:${Math.round(s.reserve)}"><i></i></span>
+          <span class="meter"><span class="bar" style="--v:${Math.round(s.reserve)}"><i></i></span>${eta ? `<small>${esc(eta)}</small>` : ""}</span>
           <span class="val">${pct(s.reserve)}</span>
           <span class="chip ${st.cls}">${st.label}</span>
-          <span class="eta">${s.status === "ok" ? "" : esc(eta.main)}</span>
         </a></li>`;
     }).join(""));
-    setHTML($("#decisions"), decisionsHTML());
+    setHTML($("#decisions"), decisionsLine());
   });
 }
 
-function drawPitch() {
+function drawPitch(force = false) {
   const el = $("#pitch");
-  if (!el || !state.snap || (el._clock === state.clock && el._snap === state.snap)) return;
+  if (!el || !state.snap) return;
+  const focus = focusPlayer();
+  if (!force && el._clock === state.clock && el._snap === state.snap && el._focus === focus) return;
   el._clock = state.clock;
   el._snap = state.snap;
-  el.innerHTML = pitchSVG(state.snap.states, state.clock / 60);
+  el._focus = focus;
+  el.innerHTML = pitchSVG(state.snap.states, state.clock / 60, focus);
 }
 
 // ---------------------------------------------------------------- vue fiche joueuse
 function mountPlayer(n, raw = String(n)) {
   const p = M.byN[n];
-  if (!p) { $("#view").innerHTML = `<p class="empty">Aucune joueuse n°${esc(raw)}. <a href="#/effectif">Voir l'effectif</a>.</p>`; return; }
+  if (!p) { $("#view").innerHTML = `<section class="panel"><p class="empty">Aucune joueuse n°${esc(raw)}. <a href="#/effectif">Voir l'effectif</a>.</p></section>`; return; }
   const fs = M.formeSeries(p);
   const formeChart = seriesChart({
     width: 520, height: 190, xMin: -13, xMax: 7, yMin: 20, yMax: 100,
@@ -235,14 +289,14 @@ function mountPlayer(n, raw = String(n)) {
   $("#view").innerHTML = `
     <div class="player">
       <header class="panel player-head">
-        <a class="back" href="#/match">← Match</a>
-        <div class="jersey" aria-hidden="true">${p.n}</div>
+        <a class="back" href="#/match">← Direct</a>
+        ${avatar(p.n, "home", 64)}
         <div class="id">
-          <h1>${esc(p.name)}</h1>
+          <h1>${esc(p.name)} <span class="shirt">n°${p.n}</span></h1>
           <p>${esc(M.POS_LABEL[p.pos])} · ${p.pos} · réf. ${p.code} · ${p.starter ? "titulaire" : "remplaçante"}</p>
         </div>
         <div id="player-status" class="head-status"></div>
-        <button class="btn star" data-act="star" data-n="${p.n}" aria-pressed="${state.starred.has(p.n)}">${state.starred.has(p.n) ? "★ Surveillée" : "☆ Surveiller"}</button>
+        <button class="btn ghost star" data-act="star" data-n="${p.n}" aria-pressed="${state.starred.has(p.n)}">${state.starred.has(p.n) ? "★ Surveillée" : "☆ Surveiller"}</button>
       </header>
       <div class="player-grid">
         <section class="panel live">
@@ -275,13 +329,11 @@ function updatePlayer(n) {
   const st = snap.byN[n];
   const sub = state.subs.find((s) => (s.out === n || s.in === n));
   keepFocus(() => {
-    // Statut
     let status = `<span class="chip">Sur le banc</span>`;
     if (st) status = `<span class="chip ${STATUS[st.status].cls}">${STATUS[st.status].label}</span><span class="head-val">Réserve ${pct(st.reserve)}</span>`;
     else if (sub && sub.out === n && sub.minute <= snap.minute) status = `<span class="chip">Sortie à la ${sub.minute}e</span>`;
     setHTML($("#player-status"), status);
 
-    // Courbe en direct
     const entered = st ? st.entered : (sub && sub.out === n ? 0 : null);
     const end = st ? snap.minute : (sub && sub.out === n ? Math.min(sub.minute, snap.minute) : null);
     if (entered === null || end === null) {
@@ -297,7 +349,7 @@ function updatePlayer(n) {
       let crossing = null;
       if (st && !isHR && st.eta.mid) {
         const q = fc.find((f) => f.x === end + st.eta.mid);
-        crossing = { x: q.x, y: M.THRESHOLD, label: `~${st.eta.mid} min` };
+        if (q) crossing = { x: q.x, y: M.THRESHOLD, label: `~${st.eta.mid} min` };
       }
       setHTML($("#live-chart"), seriesChart({
         width: 640, height: 250, xMin: 0, xMax: Math.max(M.MATCH_MINUTES, end + M.HORIZON),
@@ -307,21 +359,18 @@ function updatePlayer(n) {
         crossing,
         yTicks: isHR ? [140, 160, 180, 200] : [0, 25, 50, 75, 100],
         xTicks: [0, 15, 30, 45, 60, 75, 90, 105],
-        xFmt: (x) => `${x}'`, yFmt: (y) => (isHR ? y : `${y}`),
+        xFmt: (x) => `${x}'`,
         label: isHR ? `Fréquence cardiaque de la n°${n} et prévision` : `Réserve de la n°${n} et prévision Timestral`,
       }));
       if (!st) $("#live-caption").textContent = `Sortie à la ${sub.minute}e.`;
       else if (isHR) $("#live-caption").innerHTML = `Cardio actuel <b>${Math.round(st.hr)} bpm</b>. La zone ombrée est la fourchette prévue (q10–q90).`;
-      else {
-        $("#live-caption").innerHTML = `Réserve <b>${pct(st.reserve)}</b> de son intensité habituelle. ${M.etaPhrase(st.eta, { html: true })}. Zone ombrée : fourchette prévue par Timestral (q10–q90).`;
-      }
+      else $("#live-caption").innerHTML = `Réserve <b>${pct(st.reserve)}</b> de son intensité habituelle. ${M.etaPhrase(st.eta, { html: true })}. Zone ombrée : fourchette prévue par Timestral (q10–q90).`;
     }
 
-    // Panneau latéral
     const recos = snap.recos.filter((r) => r.out.n === n);
     setHTML($("#player-side"), st
       ? boardHTML(recos)
-      : `<section class="board calm"><header class="board-top"><h2>Changements</h2></header><p class="board-note">${sub && sub.in === n ? `Entrera à la ${sub.minute}e.` : "Pas sur le terrain."}</p></section>`);
+      : `<section class="panel board calm"><header class="panel-head"><h2>Changements</h2></header><p class="board-note">${sub && sub.in === n ? `Entrera à la ${sub.minute}e.` : "Pas sur le terrain."}</p></section>`);
   });
 }
 
@@ -333,8 +382,8 @@ function mountSquad() {
       <div class="table-wrap"><table class="squad-table">
         <thead><tr>
           <th scope="col"><button data-sort="n">N°</button></th>
-          <th scope="col">Poste</th>
           <th scope="col">Joueuse</th>
+          <th scope="col">Poste</th>
           <th scope="col"><button data-sort="forme">Forme</button></th>
           <th scope="col"><button data-sort="sleep">Sommeil</button></th>
           <th scope="col"><button data-sort="sore">Courbatures</button></th>
@@ -354,8 +403,7 @@ function updateSquad() {
     sore: (p) => p.wellness.soreness, acwr: (p) => p.wellness.acwr,
   }[key];
   document.querySelectorAll("[data-sort]").forEach((b) => {
-    const th = b.closest("th");
-    th.setAttribute("aria-sort", b.dataset.sort === key ? (dir > 0 ? "ascending" : "descending") : "none");
+    b.closest("th").setAttribute("aria-sort", b.dataset.sort === key ? (dir > 0 ? "ascending" : "descending") : "none");
   });
   const rows = [...M.PLAYERS].sort((a, b) => (val(a) - val(b)) * dir);
   keepFocus(() => {
@@ -365,8 +413,8 @@ function updateSquad() {
       const level = p.forme >= 75 ? "ok" : p.forme >= 60 ? "watch" : "out";
       return `<tr>
         <td class="num">${p.n}</td>
-        <td>${p.pos}</td>
-        <td><a href="#/joueuse/${p.n}" data-focus="sq-${p.n}">${esc(p.name)}</a>${state.starred.has(p.n) ? " ★" : ""}${p.starter ? "" : ` <small>banc</small>`}</td>
+        <td><a class="who-cell" href="#/joueuse/${p.n}" data-focus="sq-${p.n}">${avatar(p.n, "home", 32)}<span><b>${esc(p.name)}${state.starred.has(p.n) ? ` <i class="star-mark">★</i>` : ""}</b><small>${p.starter ? "titulaire" : "banc"}</small></span></a></td>
+        <td class="muted">${p.pos}</td>
         <td><span class="bar ${level}" style="--v:${p.forme}"><i></i></span> <b class="val">${p.forme}</b></td>
         <td class="${w.sleepH < 7 ? "hot" : ""}">${String(w.sleepH).replace(".", ",")} h</td>
         <td class="${w.soreness >= 4 ? "hot" : ""}">${w.soreness}/5</td>
@@ -381,7 +429,6 @@ function updateSquad() {
 // ---------------------------------------------------------------- dialogue « Pourquoi ? »
 function openWhy(reco) {
   const tr = M.traceFor(reco);
-  const dlg = $("#why");
   $("#why-body").innerHTML = `
     <header class="why-head">
       <h2 id="why-title">Pourquoi sortir la n°${reco.out.n} ?</h2>
@@ -394,7 +441,7 @@ function openWhy(reco) {
     <p class="why-foot">${LIVE_API && reco.trace_url
       ? `<a href="${esc(reco.trace_url)}" target="_blank" rel="noopener">Ouvrir la trace dans Langfuse</a>`
       : `Données de démonstration : le lien vers la trace Langfuse s'affichera ici quand le backend renverra <code>trace_url</code>.`}</p>`;
-  dlg.showModal();
+  $("#why").showModal();
 }
 
 // ---------------------------------------------------------------- actions
@@ -460,6 +507,13 @@ document.addEventListener("click", (e) => {
   }
 });
 
+// Menu réglages (état des services)
+const gear = $("#gear"), menu = $("#gear-menu");
+function setMenu(open) { menu.hidden = !open; gear.setAttribute("aria-expanded", String(open)); }
+gear.addEventListener("click", () => setMenu(menu.hidden));
+document.addEventListener("pointerdown", (e) => { if (!menu.hidden && !e.target.closest(".gear-wrap")) setMenu(false); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !menu.hidden) { setMenu(false); gear.focus(); } });
+
 $("#why-close").addEventListener("click", () => $("#why").close());
 $("#play").addEventListener("click", () => {
   if (state.clock >= M.MATCH_MINUTES * 60) state.clock = 0;
@@ -519,11 +573,12 @@ function mount() {
     on ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
   });
   state.pinned = null;
+  state.hoverN = null;
   if (r.view === "player") mountPlayer(r.n, r.raw);
   else if (r.view === "squad") mountSquad();
   else mountMatch();
   refresh(true);
-  drawPitch();
+  drawPitch(true);
   $("#view").focus({ preventScroll: true });
 }
 
@@ -533,6 +588,7 @@ function refresh(force = false) {
   state.minute = m;
   state.snap = snapshot(m);
   renderTop();
+  renderMarks();
   const key = (r) => `${r.out.n}:${r.in.n}`;
   const fresh = state.snap.recos.filter((r) => !state.announced.has(key(r)));
   fresh.forEach((r) => state.announced.add(key(r)));
@@ -563,8 +619,18 @@ function frame(now) {
 
 async function services() {
   const res = await checkServices();
-  $("#services").innerHTML = res.map((s) => `<li class="${s.ok ? "up" : "down"}">${s.label}<span class="sr"> : ${s.ok ? "joignable" : "injoignable"}</span></li>`).join("")
-    + (LIVE_API ? "" : `<li class="demo">Données de démo</li>`);
+  $("#services").innerHTML = res.map((s) => `<li class="${s.ok ? "up" : "down"}"><i></i>${s.label}<span>${s.ok ? "joignable" : "injoignable"}</span></li>`).join("");
+  const allUp = res.every((s) => s.ok);
+  const sys = $("#sys");
+  let cls = "ok", text = "Système opérationnel";
+  if (!allUp && !LIVE_API) { cls = "demo"; text = "Données de démo"; }
+  else if (!allUp) { cls = "down"; text = "Service dégradé"; }
+  sys.className = `sys ${cls}`;
+  $("span", sys).textContent = text;
+  $(".dot-ok", gear).className = `dot-ok ${cls}`;
+  $("#mode-note").textContent = LIVE_API
+    ? "Les décisions du staff sont envoyées au backend."
+    : "Interface sur données simulées. Ajoutez ?api à l'adresse pour envoyer les décisions au backend.";
 }
 
 $("#seek").max = M.MATCH_MINUTES * 60;

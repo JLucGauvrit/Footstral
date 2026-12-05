@@ -223,7 +223,8 @@ export function etaPhrase(eta, { html = false } = {}) {
   if (eta.mid === 0) return `${b("Déjà sous le seuil")} de ${THRESHOLD} %`;
   if (eta.mid === null) return `Au-dessus du seuil de ${THRESHOLD} % ${b(`pour au moins ${HORIZON} min`)}`;
   const f = formatEta(eta);
-  return `Sous le seuil de ${THRESHOLD} % ${b(f.main)}${f.range ? ` (${f.range} min)` : ""}`;
+  const range = f.range ? (html ? ` <span class="range">(${f.range} min)</span>` : ` (${f.range} min)`) : "";
+  return `Sous le seuil de ${THRESHOLD} % ${b(f.main)}${range}`;
 }
 
 export function formatEta(eta) {
