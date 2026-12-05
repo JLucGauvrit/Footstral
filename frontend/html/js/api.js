@@ -35,6 +35,22 @@ export async function sendLineupFeedback(proposal, decision) {
   }
 }
 
+/**
+ * Prévision Timestral de la distance (m par tranche de 30 s) pour un poste du match Metrica,
+ * à partir du suivi observé jusqu'à `asOfS` secondes de jeu. Lève une erreur avec le message du backend.
+ */
+export async function fetchDistanceForecast(slot, asOfS) {
+  const r = await fetch("/api/replay/metrica/forecast", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ slot, as_of_s: asOfS }),
+    cache: "no-store",
+  });
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(typeof body.detail === "string" ? body.detail : `Erreur ${r.status}`);
+  return body;
+}
+
 /** État des services, pour les voyants du bandeau. */
 export async function checkServices() {
   const checks = [

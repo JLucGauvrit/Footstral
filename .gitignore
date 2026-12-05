@@ -7,3 +7,6 @@
 __pycache__/
 *.pyc
 .venv/
+/.tmp/codex/
+
+.DS_Store

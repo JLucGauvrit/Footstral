@@ -2,6 +2,7 @@
 (outils ClickHouse, prévisions Timestral via SQL, prescription Mistral Large)."""
 
 import os
+from functools import lru_cache
 
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
@@ -12,13 +13,12 @@ SYSTEM_PROMPT = (
     "proposes des actions concrètes et chiffrées. Réponds en français, brièvement."
 )
 
-_llm = ChatMistralAI(
-    model=os.getenv("MISTRAL_MODEL", "mistral-large-latest"),
-    temperature=0.2,
-)
-
 prompt = ChatPromptTemplate.from_messages(
     [("system", SYSTEM_PROMPT), ("human", "{question}")]
 )
 
-chain = prompt | _llm | StrOutputParser()
+
+@lru_cache(maxsize=1)
+def get_chain():
+    llm = ChatMistralAI(model=os.getenv("MISTRAL_MODEL", "mistral-large-latest"), temperature=0.2)
+    return prompt | llm | StrOutputParser()
