@@ -12,6 +12,7 @@ def get_client() -> Client:
     host = os.getenv("CLICKHOUSE_HOST")
     if not host:
         raise RuntimeError("CLICKHOUSE_HOST n'est pas défini dans .env")
+    host = host.removeprefix("https://").removeprefix("http://").rstrip("/")  # tolerate a pasted URL
     return clickhouse_connect.get_client(
         host=host,
         port=int(os.getenv("CLICKHOUSE_PORT", "8443")),
