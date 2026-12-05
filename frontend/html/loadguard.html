@@ -37,7 +37,7 @@
       <input type="text" id="question" value="Composition pour le prochain match ?">
       <button id="run">Lancer l'agent</button>
     </div>
-    <p class="muted">Situation simulée : Fulham, tous les matchs avant le <b>24 mai 2026</b> sont connus. Un run prend environ une minute.</p>
+    <p class="muted">Situation simulée : Fulham, tous les matchs avant le <b>24 mai 2026</b> sont connus. Un run prend de 1 à 3 minutes (le premier charge aussi le modèle Timestral).</p>
     <p id="err"></p>
   </section>
 
@@ -126,7 +126,9 @@
     try {
       const resp = await fetch("/api/loadguard/run", { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ question: document.getElementById("question").value }) });
-      const data = await resp.json();
+      const raw = await resp.text();
+      let data;
+      try { data = JSON.parse(raw); } catch { throw new Error("réponse du serveur illisible (" + resp.status + ") : " + raw.slice(0, 120)); }
       if (!resp.ok) throw new Error(data.detail || resp.status);
       render(data);
     } catch (x) { err.textContent = "Échec : " + x.message; }

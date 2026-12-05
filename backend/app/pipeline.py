@@ -38,6 +38,13 @@ STORAGE_ERRORS: list[str] = []  # reset at the start of each run
 PRICES = {"large": (0.7, 2.1), "small": (0.15, 0.6)}
 
 
+LLM_ATTEMPTS = 3
+
+
+class LLMError(RuntimeError):
+    """A Mistral call kept failing after retries."""
+
+
 class Meter:
     """Counts tokens and turns them into dollars, per run."""
 
@@ -71,10 +78,18 @@ def ask(agent: str, model: str, system: str, user: str, meter: Meter, callbacks:
     from langchain_mistralai import ChatMistralAI
 
     llm = ChatMistralAI(model=model, temperature=0.1).bind(response_format={"type": "json_object"})
-    msg = llm.invoke([("system", system), ("human", user)], config={"callbacks": callbacks, "run_name": agent})
-    usage = getattr(msg, "usage_metadata", None) or {}
-    meter.add(agent, model, usage.get("input_tokens", 0), usage.get("output_tokens", 0))
-    return json.loads(reply_text(msg.content))
+    last: Exception | None = None
+    for attempt in range(LLM_ATTEMPTS):  # the API sometimes answers 5xx, or the model returns broken JSON
+        try:
+            msg = llm.invoke([("system", system), ("human", user)], config={"callbacks": callbacks, "run_name": agent})
+            usage = getattr(msg, "usage_metadata", None) or {}
+            meter.add(agent, model, usage.get("input_tokens", 0), usage.get("output_tokens", 0))
+            return json.loads(reply_text(msg.content))
+        except Exception as exc:  # noqa: BLE001
+            last = exc
+            log.warning("%s: attempt %d/%d failed: %s", agent, attempt + 1, LLM_ATTEMPTS, str(exc)[:160])
+            time.sleep(2 * (attempt + 1))
+    raise LLMError(f"{agent}: the Mistral API failed {LLM_ATTEMPTS} times ({str(last)[:160]})")
 
 
 # --------------------------------------------------------------------------- forecast agent
@@ -255,7 +270,7 @@ def run(question: str, club_id: int, cutoff: date, store, club_name: str = "") -
         critic = ask("critic", SMALL,
                      "You are the critic of Load Guard. You receive the checks computed on the final lineup. Write 'summary': "
                      "at most 2 sentences in French telling the staff what to look at first. Use only these checks and their "
-                     "numbers, add nothing. If there are no checks, say there is nothing to flag. "
+                     "numbers, add nothing, and never mention check numbers. If there are no checks, say there is nothing to flag. "
                      'Answer JSON: {"verdict": "ok|caution", "summary": str}.',
                      json.dumps({"checks": checks}, ensure_ascii=False), meter, cb)
         critic["flags"] = checks
@@ -268,6 +283,7 @@ def run(question: str, club_id: int, cutoff: date, store, club_name: str = "") -
                   "above the q10-q90 range because rare big games pull it up, so call it 'valeur attendue'. Every forecast number "
                   "must be followed by its q10-q90 range, never alone. "
                   "Use only numbers present in the data. Do not claim that rotating prevents injuries. "
+                  "For each substitute, state the minutes of the plan (the 'minutes' field, at most 30), never his cap. "
                   + ("The lineup comes from the rule-based fallback because the first proposal broke a rule; say it briefly. " if used_fallback else "")
                   + 'Answer JSON: {"message": str}.',
                   json.dumps({"lineup": view, "critic_flags": critic.get("flags", [])}, ensure_ascii=False), meter, cb)
@@ -276,8 +292,10 @@ def run(question: str, club_id: int, cutoff: date, store, club_name: str = "") -
 
         # judge (Small): is every number grounded in the data?
         judge = ask("judge", SMALL,
-                    "You grade a message. Check that every number in the message appears in the data given (rounding to 2 "
-                    "decimals allowed) and that no forecast appears without its range. "
+                    "You grade a message strictly. Check that every number in the message appears in the data given (rounding "
+                    "to 2 decimals allowed), that no forecast appears without its range, and that the minutes the message gives "
+                    "each player match the 'minutes' field of the lineup (a substitute never plays more than his 'minutes'). "
+                    "Subtract 0.25 for each mistake found. "
                     'Answer JSON: {"score": float between 0 and 1, "reason": str}.',
                     json.dumps({"data": view, "message": message}, ensure_ascii=False), meter, cb)
         grounded = float(judge.get("score", 0))

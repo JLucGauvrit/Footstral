@@ -93,6 +93,8 @@ def loadguard_run(req: LoadGuardRequest):
         return pipeline.run(req.question, req.club_id, req.cutoff, plan_store, club_name=req.club_name)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
+    except pipeline.LLMError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
 
 
 @app.get("/api/backtest")
