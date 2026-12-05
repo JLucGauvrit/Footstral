@@ -9,7 +9,9 @@ from clickhouse_connect.driver.client import Client
 
 @lru_cache(maxsize=1)
 def get_client() -> Client:
-    host = os.getenv("CLICKHOUSE_HOST")
+    # Tolère "https://abc.clickhouse.cloud:8443/" comme "abc.clickhouse.cloud".
+    host = (os.getenv("CLICKHOUSE_HOST") or "").strip()
+    host = host.removeprefix("https://").removeprefix("http://").split("/")[0].split(":")[0]
     if not host:
         raise RuntimeError("CLICKHOUSE_HOST n'est pas défini dans .env")
     return clickhouse_connect.get_client(

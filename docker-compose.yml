@@ -2,6 +2,7 @@
 #
 #   frontend  nginx:alpine, sert le HTML/CSS statique et proxifie /api vers le backend
 #   backend   Python FastAPI + LangChain (Mistral), ClickHouse Cloud, traces Langfuse
+#   bench     Gradio, banc d'essai de l'agent (latence, succès, juge Mistral), port 7860
 #
 # Observabilité Langfuse, deux modes :
 #   - Langfuse Cloud (par défaut, recommandé) : rien à lancer ici, renseigner
@@ -43,10 +44,43 @@ services:
       # Langfuse Cloud UE par défaut. En self-hosted : http://langfuse-web:3000
       LANGFUSE_HOST: ${LANGFUSE_HOST:-https://cloud.langfuse.com}
       LANGFUSE_TRACING_ENVIRONMENT: ${LANGFUSE_TRACING_ENVIRONMENT:-hackathon}
+      # Replay : tracking Metrica du front (Direct + backtest du bench).
+      FOOTSTRAL_METRICA_DATA_DIR: /data/metrica
+      FOOTSTRAL_REPLAY_DB: /tmp/replay/clickhouse
     expose:
       - "8000"
+    volumes:
+      - ./frontend/html/data:/data/metrica:ro
+      - hf_cache:/home/appuser/.cache/huggingface
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  # Banc d'essai Gradio : appelle l'agent via le réseau Docker, comme le front.
+  bench:
+    build: ./bench
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      BENCH_AGENT_URL: http://backend:8000/api/agent/run
+      BENCH_TIMEOUT: ${BENCH_TIMEOUT:-300}
+      # Juge LLM optionnel : réutilise la clé Mistral du backend.
+      MISTRAL_API_KEY: ${MISTRAL_API_KEY:-}
+      BENCH_JUDGE_MODEL: ${BENCH_JUDGE_MODEL:-mistral-large-latest}
+      # Mot de passe de l'interface (vide = accès libre). Conseillé sur la VM.
+      BENCH_USER: ${BENCH_USER:-bench}
+      BENCH_PASSWORD: ${BENCH_PASSWORD:-}
+    ports:
+      - "${BENCH_PORT:-7860}:7860"
+    volumes:
+      # Jeux de données éditables sans rebuild
+      - ./bench/datasets:/app/datasets:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:7860/')"]
       interval: 15s
       timeout: 5s
       retries: 5
@@ -186,6 +220,7 @@ services:
       retries: 10
 
 volumes:
+  hf_cache:
   lf_postgres_data:
   lf_clickhouse_data:
   lf_clickhouse_logs:

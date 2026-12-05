@@ -2,7 +2,7 @@ import * as M from "./mock.js";
 import { seriesChart, sparkline, bindChartHover } from "./charts.js";
 import { pitchSVG, lineupSVG } from "./pitch.js";
 import { avatar } from "./avatar.js";
-import { sendFeedback, sendLineupFeedback, checkServices, LIVE_API } from "./api.js";
+import { sendFeedback, checkServices, fetchDistanceForecast, LIVE_API } from "./api.js";
 import { loadMatch, realMatch } from "./match.js";
 import { mountSoccerMonCardio } from "./cardio.js";
 
@@ -351,6 +351,7 @@ function mountPlayer(n, raw = String(n)) {
             <div class="tabs" role="tablist" aria-label="Indicateur affiché">
               <button role="tab" data-tab="reserve" aria-selected="${state.liveTab === "reserve"}">Réserve</button>
               <button role="tab" data-tab="hr" aria-selected="${state.liveTab === "hr"}">Cardio SoccerMon</button>
+              <button role="tab" data-tab="distance" aria-selected="${state.liveTab === "distance"}">Distance</button>
             </div></header>
           <div id="live-chart" class="chart-box"></div>
           <p id="live-caption" class="caption"></p>
@@ -368,7 +369,74 @@ function mountPlayer(n, raw = String(n)) {
         </section>
       </div>
     </div>`;
-  bindChartHover($("#morning-chart"), formeOpts);
+}
+
+// Prévision Timestral de distance (backend) : une requête à la fois, seule la dernière demandée compte.
+const dist = { want: null, key: null, data: null, error: null, busy: false };
+
+function requestDistance(slot, asOfS) {
+  dist.want = { slot, asOfS, key: `${slot}:${asOfS}` };
+  pumpDistance();
+}
+
+async function pumpDistance() {
+  if (dist.busy || !dist.want || dist.want.key === dist.key) return;
+  const { slot, asOfS, key } = dist.want;
+  dist.busy = true;
+  try {
+    dist.data = await fetchDistanceForecast(slot, asOfS);
+    dist.error = null;
+  } catch (err) {
+    dist.data = null;
+    dist.error = err.message || "backend injoignable";
+  }
+  dist.key = key;
+  dist.busy = false;
+  if (state.route.view === "player" && state.liveTab === "distance") updatePlayer(state.route.n);
+  pumpDistance();
+}
+
+function renderDistance(n, st, end, sub) {
+  const empty = (msg) => {
+    setHTML($("#live-chart"), `<p class="empty">${msg}</p>`);
+    $("#live-caption").textContent = "";
+  };
+  if (!st) return empty(`Sortie à la ${sub.minute}e : pas de prévision hors du terrain.`);
+  if (!realMatch()) return empty("Suivi Metrica non chargé : pas de distance réelle à prévoir.");
+
+  const slot = M.metricaSlot(st);
+  const asOfS = end * 60;
+  requestDistance(slot, asOfS);
+  const fresh = dist.key === `${slot}:${asOfS}`;
+  const d = dist.data && dist.data.slot === slot ? dist.data : null;
+  if (!d) return empty(fresh && dist.error ? `Prévision indisponible : ${esc(dist.error)}` : "Prévision Timestral en cours…");
+
+  const toMin = (s) => s / 60;
+  const series = d.series.distance_m;
+  const history = series.history.filter((h) => h.y != null).map((h) => ({ x: toMin(h.end_s), y: h.y }));
+  const lastObs = history[history.length - 1];
+  const forecast = [
+    { x: lastObs.x, q10: lastObs.y, q50: lastObs.y, q90: lastObs.y },
+    ...series.forecast.map((f) => ({ x: toMin(f.end_s), q10: f.q10, q50: f.q50, q90: f.q90 })),
+  ];
+  const now = toMin(d.as_of_s);
+  const xMin = Math.floor(toMin(series.history[0].end_s - d.step_s));
+  const xMax = Math.ceil(toMin(d.as_of_s + d.horizon_s));
+  const top = Math.max(50, ...history.map((h) => h.y), ...forecast.map((f) => f.q90));
+  const yMax = Math.ceil(top / 25) * 25;
+  const xTicks = [];
+  for (let t = now - 10; t <= xMax; t += 2) if (t >= xMin) xTicks.push(t);
+
+  setHTML($("#live-chart"), seriesChart({
+    width: 640, height: 250, xMin, xMax, yMin: 0, yMax,
+    history, forecast, nowX: now,
+    yTicks: [0, yMax / 4, yMax / 2, (3 * yMax) / 4, yMax].map(Math.round),
+    xTicks, xFmt: (x) => `${x}'`,
+    label: `Distance par tranche de 30 s de la n°${n} et prévision Timestral`,
+  }));
+  $("#live-caption").innerHTML = `Distance sur les 30 dernières secondes : <b>${Math.round(lastObs.y)} m</b>. `
+    + `Zone ombrée : prévision Timestral-${esc(d.checkpoint)} (q10–q90) sur ${d.horizon_s / 60} min, `
+    + `calculée en ${Math.round(d.latency_ms)} ms.${fresh ? "" : " Mise à jour…"}`;
 }
 
 function updatePlayer(n) {
@@ -396,6 +464,8 @@ function updatePlayer(n) {
     } else if (entered === null || end === null) {
       setHTML($("#live-chart"), `<p class="empty">Pas encore entrée en jeu.</p>`);
       $("#live-caption").textContent = "";
+    } else if (state.liveTab === "distance") {
+      renderDistance(n, st, end, sub);
     } else {
       const hist = [];
       for (let m = entered; m <= end; m++) hist.push({ x: m, y: M.reserveAt(p, m - entered) });
