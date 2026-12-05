@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Comment Load Guard décide</title>
+  <style>
+    :root { --bg:#0f1115; --card:#151922; --line:#262c38; --fg:#e8e8ea; --muted:#9aa0a6; --accent:#fa520f;
+      --large:#fa520f; --small:#f5b942; --tsl:#6aa9ff; --code:#8a93a3; --human:#3ec27a; }
+    * { box-sizing: border-box; }
+    body { margin:0; background:var(--bg); color:var(--fg); font-family: system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; line-height:1.45; }
+    main { max-width:1180px; margin:0 auto; padding:1.5rem 1.25rem 3rem; }
+    a { color:var(--accent); }
+    h1 { margin:.3rem 0 0; color:var(--accent); font-size:1.9rem; }
+    .sub { color:var(--muted); margin:.2rem 0 1rem; }
+    .legend { display:flex; gap:.6rem; flex-wrap:wrap; margin:.8rem 0 1rem; }
+    .chip { display:inline-block; padding:.18rem .65rem; border-radius:999px; font-size:.78rem; font-weight:700; color:#10131a; white-space:nowrap; }
+    .c-large { background:var(--large); } .c-small { background:var(--small); } .c-tsl { background:var(--tsl); }
+    .c-code { background:var(--code); } .c-human { background:var(--human); }
+    .golden { background:#1d2a22; border:1px solid #2c4a39; border-radius:10px; padding:.7rem 1rem; margin-bottom:1.4rem; }
+    .layout { display:grid; grid-template-columns: minmax(0,1.55fr) minmax(280px,1fr); gap:1.4rem; align-items:start; }
+    @media (max-width: 960px) { .layout { grid-template-columns:1fr; } }
+
+    .flow { position:relative; }
+    .step { display:grid; grid-template-columns:44px 1fr; gap:.8rem; position:relative; padding-bottom:1.1rem; }
+    .step:not(:last-child)::before { content:""; position:absolute; left:21px; top:44px; bottom:0; width:2px; background:var(--line); }
+    .step:not(:last-child)::after { content:"▼"; position:absolute; left:14px; bottom:.25rem; font-size:.7rem; color:#4b5363; }
+    .num { width:44px; height:44px; border-radius:50%; display:grid; place-items:center; font-weight:800; font-size:1.05rem; color:#10131a; z-index:1; }
+    .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:.7rem .95rem; }
+    .card h3 { margin:0 0 .35rem; font-size:1.02rem; display:flex; gap:.5rem; align-items:center; flex-wrap:wrap; }
+    .io { display:grid; grid-template-columns: 4.6rem 1fr; gap:.15rem .6rem; font-size:.88rem; }
+    .io b { color:var(--muted); font-weight:600; }
+    .note { margin-top:.45rem; font-size:.82rem; color:#c7a98a; }
+
+    .side .box { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:.8rem 1rem; margin-bottom:1rem; }
+    .side h2 { font-size:1rem; margin:0 0 .5rem; }
+    .side ul { margin:0; padding-left:1.1rem; font-size:.9rem; }
+    .side li { margin:.2rem 0; }
+    .risk { display:flex; gap:.5rem; align-items:center; margin:.25rem 0; font-size:.9rem; }
+    .dot { width:12px; height:12px; border-radius:50%; flex:none; }
+    .g { background:#3ec27a; } .o { background:#e5a63a; } .r { background:#e5534b; }
+    .stat { display:flex; justify-content:space-between; font-size:.9rem; padding:.25rem 0; border-bottom:1px solid var(--line); }
+    .stat:last-child { border-bottom:0; } .stat b { color:var(--accent); }
+    .nochat { border-color:#5a4220; background:#211a10; }
+  </style>
+</head>
+<body>
+<main>
+  <p style="margin:0"><a href="loadguard.html">&larr; Écran de l'entraîneur</a></p>
+  <h1>Comment Load Guard décide</h1>
+  <p class="sub">10 étapes en chaîne : de la question du coach à la validation humaine.</p>
+
+  <div class="legend">
+    <span class="chip c-large">Mistral Large 4</span>
+    <span class="chip c-small">Mistral Small 4</span>
+    <span class="chip c-tsl">Timestral</span>
+    <span class="chip c-code">Code / SQL (sans IA)</span>
+    <span class="chip c-human">Humain</span>
+  </div>
+
+  <div class="golden"><b>Règle d'or :</b> les IA ne calculent aucun chiffre. Les chiffres viennent du SQL, des règles de risque et de Timestral. Les IA les choisissent, les classent et les expliquent.</div>
+
+  <div class="layout">
+    <div class="flow">
+
+      <div class="step"><div class="num c-large">1</div><div class="card">
+        <h3>Orchestrateur <span class="chip c-large">Large 4</span></h3>
+        <div class="io"><b>Reçoit</b><span>la question du coach</span><b>Produit</b><span>un plan de travail en étapes</span></div>
+        <div class="note">Appelé une seule fois, au début. L'ordre réel des étapes est fixé par le code.</div>
+      </div></div>
+
+      <div class="step"><div class="num c-code">2</div><div class="card">
+        <h3>Agent données <span class="chip c-code">SQL · ClickHouse</span></h3>
+        <div class="io"><b>Reçoit</b><span>le club et la date du match</span><b>Produit</b><span>pour chaque joueur du club : minutes sur 28 jours, matchs sur 10 jours, jours depuis la blessure</span></div>
+      </div></div>
+
+      <div class="step"><div class="num c-code">3</div><div class="card">
+        <h3>Règles de risque <span class="chip c-code">Code</span></h3>
+        <div class="io"><b>Reçoit</b><span>ces trois chiffres</span><b>Produit</b><span>vert, orange ou rouge, et un plafond de minutes</span></div>
+      </div></div>
+
+      <div class="step"><div class="num c-tsl">4</div><div class="card">
+        <h3>Agent prévision <span class="chip c-tsl">Timestral</span></h3>
+        <div class="io"><b>Reçoit</b><span>pour chaque attaquant et milieu : la suite de ses buts+passes par 90 min, match après match (150 derniers max)</span><b>Produit</b><span>prévision du prochain match : bas (q10), valeur attendue, haut (q90)</span></div>
+        <div class="note">Gardiens et défenseurs : pas de prévision, règles seules.</div>
+      </div></div>
+
+      <div class="step"><div class="num c-large">5</div><div class="card">
+        <h3>Rédacteur du plan <span class="chip c-large">Large 4</span></h3>
+        <div class="io"><b>Reçoit</b><span>le tableau : poste, risque, plafond, prévision et fourchette</span><b>Produit</b><span>une liste, sans texte : 11 titulaires, jusqu'à 5 remplaçants (30 min max), les autres au repos</span></div>
+      </div></div>
+
+      <div class="step"><div class="num c-code">6</div><div class="card">
+        <h3>Garde-fou <span class="chip c-code">Code</span></h3>
+        <div class="io"><b>Vérifie</b><span>4-3-3 · minutes ≤ plafond · joueurs rouges au repos · 5 remplaçants max à 30 min</span><b>Produit</b><span>« OK », ou si une règle est cassée : un plan de secours fait par règles, sans IA</span></div>
+      </div></div>
+
+      <div class="step"><div class="num c-small">7</div><div class="card">
+        <h3>Critique <span class="chip c-code">Code</span> <span class="chip c-small">Small 4</span></h3>
+        <div class="io"><b>Code</b><span>repère : fourchette très large, titulaire orange, prévision proche de 0, joueur au repos meilleur qu'un titulaire</span><b>Small 4</b><span>résume en 2 phrases</span></div>
+      </div></div>
+
+      <div class="step"><div class="num c-large">8</div><div class="card">
+        <h3>Rédacteur du message <span class="chip c-large">Large 4</span></h3>
+        <div class="io"><b>Reçoit</b><span>le plan final et les alertes</span><b>Produit</b><span>3 à 4 phrases pour le coach, chaque prévision avec sa fourchette</span></div>
+      </div></div>
+
+      <div class="step"><div class="num c-small">9</div><div class="card">
+        <h3>Juge <span class="chip c-small">Small 4</span></h3>
+        <div class="io"><b>Reçoit</b><span>le message et les données</span><b>Produit</b><span>une note de 0 à 1 : les chiffres du message sont-ils exacts ? (visible dans Langfuse)</span></div>
+      </div></div>
+
+      <div class="step"><div class="num c-human">10</div><div class="card">
+        <h3>Vous <span class="chip c-human">Humain</span></h3>
+        <div class="io"><b>Décide</b><span>Valider ou Refuser. Rien n'est exécuté sans validation (exécution simulée).</span><b>Écrit</b><span>la décision dans le journal ClickHouse</span></div>
+      </div></div>
+
+    </div>
+
+    <div class="side">
+      <div class="box">
+        <h2>Quelles données entrent ?</h2>
+        <ul>
+          <li><b>Seulement le club demandé</b> : les joueurs qui ont joué pour lui dans les 120 jours avant le match.</li>
+          <li>Pour chaque joueur : <b>son propre historique</b> (coupes comprises, car la charge les compte).</li>
+          <li>La prévision d'un joueur ne regarde <b>jamais</b> les autres joueurs ni les autres clubs.</li>
+          <li>Timestral n'est <b>pas entraîné</b> ici : il lit la série du joueur et prévoit la suite.</li>
+          <li>Les 2 623 joueurs des 5 championnats ne servent que pour le <b>test</b> (backtest).</li>
+        </ul>
+      </div>
+
+      <div class="box">
+        <h2>Règles de risque en bref</h2>
+        <div class="risk"><span class="dot o"></span>Plus de 300 min en 28 jours : <b>orange</b> (70 min max)</div>
+        <div class="risk"><span class="dot o"></span>3 matchs ou plus en 10 jours : <b>orange</b></div>
+        <div class="risk"><span class="dot o"></span>Blessé il y a moins de 60 jours : <b>orange</b></div>
+        <div class="risk"><span class="dot r"></span>Blessé il y a moins de 21 jours : <b>rouge</b>, au repos</div>
+        <div class="risk"><span class="dot g"></span>Sinon : <b>vert</b> (90 min)</div>
+        <div class="risk" style="color:var(--muted)">Un remplaçant joue 30 min au maximum.</div>
+      </div>
+
+      <div class="box nochat">
+        <h2>Les agents se parlent-ils ?</h2>
+        <ul>
+          <li><b>Non.</b> C'est une chaîne : chaque étape passe son résultat à la suivante, sans retour en arrière.</li>
+          <li>L'orchestrateur n'est pas rappelé.</li>
+          <li>Deux exceptions : le garde-fou peut basculer sur le plan de secours, et un appel Mistral qui échoue est réessayé (3 fois).</li>
+        </ul>
+      </div>
+
+      <div class="box">
+        <h2>Un run en chiffres</h2>
+        <div class="stat"><span>Appels Mistral</span><b>5 (3 Large + 2 Small)</b></div>
+        <div class="stat"><span>Coût</span><b>≈ 0,02 $</b></div>
+        <div class="stat"><span>Durée</span><b>≈ 1 min 30</b></div>
+        <div class="stat"><span>Trace Langfuse</span><b>1 par run</b></div>
+        <div class="stat"><span>Scores</span><b>5</b></div>
+      </div>
+    </div>
+  </div>
+</main>
+</body>
+</html>
