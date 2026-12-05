@@ -39,7 +39,7 @@ def create_router(store) -> APIRouter:
         return _existing(plan_id)
 
     def _log(plan_id: str, action: str, decision: Decision | None = None):
-        store.action_log.append({
+        store.log({
             "plan_id": plan_id,
             "action": action,
             "decided_by": decision.decided_by if decision else "system",
@@ -49,16 +49,16 @@ def create_router(store) -> APIRouter:
 
     @router.post("/{plan_id}/approve")
     def approve(plan_id: str, decision: Decision):
-        record = _pending(plan_id)
-        record["state"] = "approved"
+        _pending(plan_id)
+        record = store.set_state(plan_id, "approved")
         _log(plan_id, "approved", decision)
         _log(plan_id, "executed_simulated")  # nothing real happens: the rules require a sandbox
         return record
 
     @router.post("/{plan_id}/reject")
     def reject(plan_id: str, decision: Decision):
-        record = _pending(plan_id)
-        record["state"] = "rejected"
+        _pending(plan_id)
+        record = store.set_state(plan_id, "rejected")
         _log(plan_id, "rejected", decision)
         return record
 

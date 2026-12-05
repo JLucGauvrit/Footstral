@@ -66,7 +66,7 @@ CREATE TABLE IF NOT EXISTS forecasts (
 CREATE TABLE IF NOT EXISTS plans (
     id         String,
     run_id     String,
-    created_at DateTime DEFAULT now(),
+    created_at DateTime64(3) DEFAULT now64(3),
     state      LowCardinality(String),       -- pending, approved or rejected
     plan       String                        -- JSON
 ) ENGINE = ReplacingMergeTree(created_at) ORDER BY id;
