@@ -171,14 +171,19 @@ def plan_view(plan: Plan, players: list[Player]) -> list[dict]:
     return out
 
 
-def latest_backtest_ratio() -> float | None:
+def latest_backtest() -> dict:
+    """The held-out numbers for the model in use: error of the median vs 'last value', ranking quality of the mean."""
     try:
         rows = db.query(
-            "SELECT ratio_vs_last FROM backtest_results WHERE model = {m:String} AND point_forecast = 'mean_of_quantiles' "
-            "ORDER BY made_at DESC LIMIT 1", {"m": TIMESTRAL})
-        return rows[0]["ratio_vs_last"] if rows else None
+            "SELECT point_forecast, ratio_vs_last, spearman FROM backtest_results WHERE model = {m:String} "
+            "ORDER BY made_at DESC LIMIT 1 BY point_forecast", {"m": TIMESTRAL})
+        by = {r["point_forecast"]: r for r in rows}
+        return {
+            "mae_ratio_median": by.get("median", {}).get("ratio_vs_last"),
+            "ranking_corr_mean": by.get("mean_of_quantiles", {}).get("spearman"),
+        }
     except Exception:  # noqa: BLE001
-        return None
+        return {"mae_ratio_median": None, "ranking_corr_mean": None}
 
 
 # --------------------------------------------------------------------------- the run
@@ -259,7 +264,9 @@ def run(question: str, club_id: int, cutoff: date, store, club_name: str = "") -
         # drafter writes the sentence for the coach (Large)
         msg = ask("drafter_message", LARGE,
                   "Write the message to the coach in French, 4 to 6 sentences. Say who starts, who comes on late and who rests, "
-                  "and why (load, injury, forecast). Every forecast number must be followed by its q10-q90 range, never alone. "
+                  "and why (load, injury, forecast). A forecast is an 'expected value' of goals plus assists per 90 minutes; it can sit "
+                  "above the q10-q90 range because rare big games pull it up, so call it 'valeur attendue'. Every forecast number "
+                  "must be followed by its q10-q90 range, never alone. "
                   "Use only numbers present in the data. Do not claim that rotating prevents injuries. "
                   + ("The lineup comes from the rule-based fallback because the first proposal broke a rule; say it briefly. " if used_fallback else "")
                   + 'Answer JSON: {"message": str}.',
@@ -279,9 +286,11 @@ def run(question: str, club_id: int, cutoff: date, store, club_name: str = "") -
         # evaluations and cost on the trace
         lf.score("caps_respected", 1.0 if caps_ok else 0.0, "; ".join(violations)[:500] or None)
         lf.score("grounded_numbers", grounded, str(judge.get("reason", ""))[:500])
-        ratio = latest_backtest_ratio()
-        if ratio is not None:
-            lf.score("mae_ratio_vs_last_value", ratio, f"{TIMESTRAL} backtest, lower is better")
+        bt = latest_backtest()
+        if bt["mae_ratio_median"] is not None:
+            lf.score("mae_ratio_vs_last_value", bt["mae_ratio_median"], f"{TIMESTRAL} median, 2025/26 held-out, lower is better")
+        if bt["ranking_corr_mean"] is not None:
+            lf.score("ranking_corr", bt["ranking_corr_mean"], f"{TIMESTRAL} expected value vs actual, Spearman, higher is better")
         lf.score("cost_usd", meter.usd, "tokens x Mistral list price")
 
         result_plan = {
@@ -296,7 +305,7 @@ def run(question: str, club_id: int, cutoff: date, store, club_name: str = "") -
             "plan_id": record["id"], "state": record["state"], "plan": result_plan,
             "cost_usd": round(meter.usd, 5), "storage_errors": list(STORAGE_ERRORS), "llm_calls": meter.calls, "seconds": round(time.time() - t0, 1),
             "scores": {"caps_respected": 1.0 if caps_ok else 0.0, "grounded_numbers": grounded,
-                       "mae_ratio_vs_last_value": ratio},
+                       "mae_ratio_vs_last_value": bt["mae_ratio_median"], "ranking_corr": bt["ranking_corr_mean"]},
         }
         lf.set_output({"plan_id": record["id"], "cost_usd": result["cost_usd"], "scores": result["scores"]})
     observability.flush()

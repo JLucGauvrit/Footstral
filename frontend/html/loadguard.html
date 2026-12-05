@@ -48,7 +48,7 @@
 
     <h2>Composition proposée</h2>
     <table>
-      <thead><tr><th>Rôle</th><th>Joueur</th><th>Poste</th><th>Risque</th><th>Minutes</th><th>Buts+passes /90 (q10 – q90)</th><th></th></tr></thead>
+      <thead><tr><th>Rôle</th><th>Joueur</th><th>Poste</th><th>Risque</th><th>Minutes</th><th>Valeur attendue buts+passes /90 (q10 – q90)</th><th></th></tr></thead>
       <tbody id="lineup"></tbody>
     </table>
 
@@ -72,10 +72,10 @@
 
   <section>
     <h2>Backtest sur données jamais vues</h2>
-    <p class="muted">Saison 2025/26, 6 dates d'origine, 3 prochains matchs, attaquants et milieux. Plus l'erreur (MAE) est basse, mieux c'est. Ratio sous 1 = meilleur que « même valeur que le dernier match ».</p>
+    <p class="muted">Saison 2025/26, 6 dates d'origine, 3 prochains matchs, attaquants et milieux. Plus l'erreur (MAE) est basse, mieux c'est. Ratio sous 1 = meilleur que « même valeur que le dernier match ». La <b>médiane</b> mesure l'erreur sur un match typique ; la <b>moyenne (valeur attendue)</b> sert à classer les joueurs : plus le Spearman est haut, mieux l'ordre prévu colle à l'ordre réel.</p>
     <table>
-      <thead><tr><th>Modèle</th><th>Prévision</th><th>MAE</th><th>Dernière valeur</th><th>Moy. 5 derniers</th><th>Ratio</th><th>Couverture q10-q90</th><th>Cas</th><th>Joueurs</th></tr></thead>
-      <tbody id="backtest"><tr><td colspan="9" class="muted">Chargement…</td></tr></tbody>
+      <thead><tr><th>Modèle</th><th>Prévision</th><th>MAE</th><th>Dernière valeur</th><th>Moy. 5 derniers</th><th>Ratio</th><th>Couverture q10-q90</th><th>Classement (Spearman)</th><th>Cas</th><th>Joueurs</th></tr></thead>
+      <tbody id="backtest"><tr><td colspan="10" class="muted">Chargement…</td></tr></tbody>
     </table>
   </section>
 </main>
@@ -112,7 +112,7 @@
     document.getElementById("proof").innerHTML =
       `Prévisions : Timestral (${esc(p.timestral_model)}), stockées dans ClickHouse.<br>` +
       `Plafonds respectés : <b>${s.caps_respected}</b> · Chiffres fondés (juge LLM) : <b>${f2(s.grounded_numbers)}</b> · ` +
-      `Backtest, ratio vs dernière valeur : <b>${f2(s.mae_ratio_vs_last_value)}</b><br>` +
+      `Backtest 2025/26 : erreur de la médiane vs dernière valeur <b>${f2(s.mae_ratio_vs_last_value)}</b> · qualité du classement (Spearman) <b>${f2(s.ranking_corr)}</b><br>` +
       `Coût du run : <b>${r.cost_usd} $</b> (${r.llm_calls.length} appels LLM) · Durée : ${r.seconds} s<br>${trace}` +
       (r.storage_errors && r.storage_errors.length ? `<br><span class="warn">Stockage : ${esc(r.storage_errors.join(" | "))}</span>` : "");
     planId = r.plan_id;
@@ -151,9 +151,9 @@
       const rows = await (await fetch("/api/backtest")).json();
       body.innerHTML = rows.length ? rows.map((b) =>
         `<tr><td>${esc(b.model)}</td><td>${esc(b.point_forecast)}</td><td>${f2(b.mae)}</td><td>${f2(b.mae_last_value)}</td><td>${f2(b.mae_mean_last_5)}</td>` +
-        `<td><b>${f2(b.ratio_vs_last)}</b></td><td>${f2(b.coverage_q10_q90)}</td><td>${b.n_cases}</td><td>${b.n_players}</td></tr>`).join("")
-        : '<tr><td colspan="9" class="muted">Pas encore de backtest.</td></tr>';
-    } catch { body.innerHTML = '<tr><td colspan="9" class="muted">Backtest indisponible.</td></tr>'; }
+        `<td><b>${f2(b.ratio_vs_last)}</b></td><td>${f2(b.coverage_q10_q90)}</td><td><b>${f2(b.spearman)}</b></td><td>${b.n_cases}</td><td>${b.n_players}</td></tr>`).join("")
+        : '<tr><td colspan="10" class="muted">Pas encore de backtest.</td></tr>';
+    } catch { body.innerHTML = '<tr><td colspan="10" class="muted">Backtest indisponible.</td></tr>'; }
   })();
 </script>
 </body>

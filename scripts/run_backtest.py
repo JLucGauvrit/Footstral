@@ -77,6 +77,7 @@ imed = levels.index(min(levels, key=lambda v: abs(v - 0.5)))
 # 3) store every forecast (when it was made and by which model size)
 now = datetime.now()
 ch.command("ALTER TABLE forecasts DELETE WHERE run_id = {r:String} AND model = {m:String}", parameters={"r": run_id, "m": model_name})
+ch.command("ALTER TABLE backtest_results DELETE WHERE run_id = {r:String} AND model = {m:String}", parameters={"r": run_id, "m": model_name})
 store = [[run_id, now, model_name, j["pid"], j["origin"], step + 1, float(j["q"][step][i10]), float(j["q"][step][imed]), float(j["q"][step][i90]), float(j["q"][step].mean())]
          for j in jobs for step in range(HORIZON)]
 ch.insert("forecasts", store, column_names=["run_id", "made_at", "model", "player_id", "origin_date", "step", "q10", "median", "q90", "mean"])
@@ -94,21 +95,7 @@ def cases(point):
                         [float(j["q"][s][i10]) for s in keep], [float(pf[s]) for s in keep], [float(j["q"][s][i90]) for s in keep]))
     return out
 
-print(f"\n{'point forecast':<18}{'MAE':>8}{'last value':>12}{'mean last 5':>13}{'ratio':>8}{'q10-q90':>9}{'cases':>7}{'players':>9}")
-for point in ["median", "mean_of_quantiles"]:
-    cs = cases(point)
-    sc = score(cs)
-    ratio = f"{sc.ratio_vs_last_value:.2f}" if sc.ratio_vs_last_value is not None else "n/a"
-    print(f"{point:<18}{sc.mae:8.3f}{sc.mae_last_value:12.3f}{sc.mae_mean_last_5:13.3f}{ratio:>8}{sc.coverage:9.2f}{sc.n_cases:7d}{sc.n_players:9d}")
-    ch.insert("backtest_results", [[run_id, now, model_name, point, sc.mae, sc.mae_last_value, sc.mae_mean_last_5,
-                                    sc.ratio_vs_last_value, sc.coverage, sc.n_cases, sc.n_players, len(ORIGINS)]],
-              column_names=["run_id", "made_at", "model", "point_forecast", "mae", "mae_last_value", "mae_mean_last_5",
-                            "ratio_vs_last", "coverage_q10_q90", "n_cases", "n_players", "n_origins"])
-print("\nworst misses (mean_of_quantiles):")
-for m in worst_misses(cases("mean_of_quantiles"), k=5):
-    print(f"  {names[int(m.player_id)][:24]:<24} actual {np.round(m.actual, 2)} forecast {np.round(m.median, 2)} (MAE {m.mae:.2f})")
-
-# 5) ranking quality: Spearman correlation between each predictor and the actual next-match rate, per origin
+# ranking quality is computed first so it is stored with the other scores
 import pandas as pd  # noqa: E402
 
 recs = []
@@ -118,6 +105,23 @@ for j in jobs:
     recs.append({"origin": j["origin"], "actual": j["actual"][0], "median": j["q"][0][imed], "mean_of_quantiles": j["q"][0].mean(),
                  "last_value": j["valid"][-1], "mean_last_5": float(np.mean(j["valid"][-5:]))})
 df = pd.DataFrame(recs)
+RANK = {col: float(np.nanmean([g[col].corr(g['actual'], method='spearman') for _, g in df.groupby('origin')]))
+        for col in ['median', 'mean_of_quantiles', 'last_value', 'mean_last_5']}
+
+print(f"\n{'point forecast':<18}{'MAE':>8}{'last value':>12}{'mean last 5':>13}{'ratio':>8}{'q10-q90':>9}{'cases':>7}{'players':>9}")
+for point in ["median", "mean_of_quantiles"]:
+    cs = cases(point)
+    sc = score(cs)
+    ratio = f"{sc.ratio_vs_last_value:.2f}" if sc.ratio_vs_last_value is not None else "n/a"
+    print(f"{point:<18}{sc.mae:8.3f}{sc.mae_last_value:12.3f}{sc.mae_mean_last_5:13.3f}{ratio:>8}{sc.coverage:9.2f}{sc.n_cases:7d}{sc.n_players:9d}")
+    ch.insert("backtest_results", [[run_id, now, model_name, point, sc.mae, sc.mae_last_value, sc.mae_mean_last_5,
+                                    sc.ratio_vs_last_value, sc.coverage, sc.n_cases, sc.n_players, len(ORIGINS), RANK[point]]],
+              column_names=["run_id", "made_at", "model", "point_forecast", "mae", "mae_last_value", "mae_mean_last_5",
+                            "ratio_vs_last", "coverage_q10_q90", "n_cases", "n_players", "n_origins", "spearman"])
+print("\nworst misses (mean_of_quantiles):")
+for m in worst_misses(cases("mean_of_quantiles"), k=5):
+    print(f"  {names[int(m.player_id)][:24]:<24} actual {np.round(m.actual, 2)} forecast {np.round(m.median, 2)} (MAE {m.mae:.2f})")
+
 print("\nranking quality (Spearman vs actual next-match rate, mean over origins; higher is better):")
 for col in ["median", "mean_of_quantiles", "last_value", "mean_last_5"]:
     per_origin = [g[col].corr(g["actual"], method="spearman") for _, g in df.groupby("origin")]

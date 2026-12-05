@@ -101,5 +101,6 @@ CREATE TABLE IF NOT EXISTS backtest_results (
     coverage_q10_q90 Float64,
     n_cases          UInt32,
     n_players        UInt32,
-    n_origins        UInt8
+    n_origins        UInt8,
+    spearman         Nullable(Float64)       -- ranking quality vs the actual next-match rate
 ) ENGINE = MergeTree ORDER BY (run_id, model, point_forecast);

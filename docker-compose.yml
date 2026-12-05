@@ -32,6 +32,8 @@ services:
     environment:
       MISTRAL_API_KEY: ${MISTRAL_API_KEY:?MISTRAL_API_KEY manquant dans .env}
       MISTRAL_MODEL: ${MISTRAL_MODEL:-mistral-large-latest}
+      MISTRAL_SMALL_MODEL: ${MISTRAL_SMALL_MODEL:-mistral-small-latest}
+      TIMESTRAL_MODEL: ${TIMESTRAL_MODEL:-Timestral-123M}
       CLICKHOUSE_HOST: ${CLICKHOUSE_HOST:-}
       CLICKHOUSE_PORT: ${CLICKHOUSE_PORT:-8443}
       CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
@@ -43,6 +45,8 @@ services:
       # Langfuse Cloud UE par défaut. En self-hosted : http://langfuse-web:3000
       LANGFUSE_HOST: ${LANGFUSE_HOST:-https://cloud.langfuse.com}
       LANGFUSE_TRACING_ENVIRONMENT: ${LANGFUSE_TRACING_ENVIRONMENT:-hackathon}
+    volumes:
+      - hf_cache:/hf   # Timestral weights (490 MB to 837 MB) are downloaded once, not at every rebuild
     expose:
       - "8000"
     healthcheck:
@@ -186,6 +190,7 @@ services:
       retries: 10
 
 volumes:
+  hf_cache:
   lf_postgres_data:
   lf_clickhouse_data:
   lf_clickhouse_logs:

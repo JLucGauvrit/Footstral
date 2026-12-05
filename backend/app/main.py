@@ -99,6 +99,6 @@ def loadguard_run(req: LoadGuardRequest):
 def backtest_results():
     """Latest held-out backtest per model and point forecast (written by scripts/run_backtest.py)."""
     return db.query(
-        "SELECT model, point_forecast, mae, mae_last_value, mae_mean_last_5, ratio_vs_last, coverage_q10_q90, "
+        "SELECT model, point_forecast, mae, mae_last_value, mae_mean_last_5, ratio_vs_last, coverage_q10_q90, spearman, "
         "n_cases, n_players, n_origins, made_at FROM backtest_results ORDER BY made_at DESC LIMIT 1 BY model, point_forecast"
     )
