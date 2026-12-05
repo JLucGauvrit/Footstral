@@ -47,7 +47,6 @@ export function pitchSVG(states, t, focusN) {
     const dash = (pct * ARC_CIRC).toFixed(2);
     s += `<g class="pl ${st.status}${fresh}${isFocus ? " focus" : ""}" data-n="${st.player.n}">`;
     if (isFocus) {
-      s += `<circle class="ring3" cx="${f2(x)}" cy="${f2(y)}" r="3.6"/>`;
       s += `<circle class="ring2" cx="${f2(x)}" cy="${f2(y)}" r="3.15"/>`;
     }
     s += `<circle class="track" cx="${f2(x)}" cy="${f2(y)}" r="${ARC_R}"/>`;
@@ -89,7 +88,6 @@ export function lineupSVG(players) {
     const dash = (Math.max(0, Math.min(100, pl.forme)) / 100 * ARC_CIRC).toFixed(2);
     s += `<g class="pl ${pl.level}${pl.changed ? " focus changed" : ""}" data-n="${pl.n}" tabindex="0" role="link" aria-label="${pl.aria}">`;
     if (pl.changed) {
-      s += `<circle class="ring3" cx="${f2(x)}" cy="${f2(y)}" r="3.6"/>`;
       s += `<circle class="ring2" cx="${f2(x)}" cy="${f2(y)}" r="3.15"/>`;
     }
     s += `<circle class="focus-ring" cx="${f2(x)}" cy="${f2(y)}" r="4.2"/>`;

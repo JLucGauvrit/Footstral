@@ -705,13 +705,13 @@ main {
 .pitch .pl .track {
   fill: none;
   stroke: rgba(255, 255, 255, .14);
-  stroke-width: .52;
+  stroke-width: .1;
 }
 
 .pitch .pl .arc {
   fill: none;
   stroke: var(--green);
-  stroke-width: .58;
+  stroke-width: .3;
   stroke-linecap: round;
 }
 
@@ -743,13 +743,6 @@ main {
   stroke: #fff;
   stroke-width: .3;
   opacity: .9;
-}
-
-.pitch .pl .ring3 {
-  fill: none;
-  stroke: var(--amber);
-  stroke-width: .22;
-  stroke-dasharray: .9 .6;
 }
 
 .pitch .callout rect {
@@ -2178,7 +2171,7 @@ dialog form {
 .sw.changed {
   background: transparent;
   box-shadow: none;
-  border: 1.5px dashed var(--amber);
+  border: 1.5px solid rgba(255, 255, 255, .9);
 }
 
 .pitch.lineup .pl {
