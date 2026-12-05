@@ -18,6 +18,7 @@ navigateur ──► frontend (nginx:alpine, :8080)
 |---|---|---|
 | `frontend` | `nginx:alpine` | Sert `frontend/html`, proxifie `/api` vers le backend. Remplaçable par n'importe quel build statique (Vite, etc.) déposé dans `frontend/html`. |
 | `backend` | `python:3.12-slim` (build local) | API FastAPI, agent LangChain Mistral, client ClickHouse Cloud, traces Langfuse. |
+| `bench` | `python:3.12-slim` (build local) | Interface Gradio pour benchmarker l'agent (voir « Bench de l'agent »). |
 | `langfuse-*`, `lf-*` | officielles Langfuse | Langfuse self-hosted, **désactivé par défaut** (profil `langfuse-local`). |
 
 ## Démarrage
@@ -32,6 +33,22 @@ docker compose up -d --build
 - `GET /api/clickhouse/ping` : version de ClickHouse Cloud
 - `GET /api/langfuse/ping` : clés Langfuse valides
 - `POST /api/agent/run` `{"question": "..."}` : lance l'agent, renvoie la réponse et `trace_url`
+
+## Bench de l'agent
+
+Interface Gradio sur http://localhost:7860 (`BENCH_PORT`). Elle appelle `POST /api/agent/run` comme le front.
+
+- **Question unique** : réponse, latence et lien vers la trace Langfuse.
+- **Benchmark** : rejoue un jeu de questions (N répétitions, M appels en parallèle) et donne taux de succès,
+  latence moyenne / p50 / p95, couverture des mots-clés attendus et une note 0-10 d'un juge Mistral
+  (si `MISTRAL_API_KEY` est renseignée). Résultats exportables en CSV.
+- Toutes les traces d'un run partagent la session Langfuse `bench-<date>-<id>` affichée en haut des résultats.
+
+Les jeux de données sont dans `bench/datasets/` (montés en lecture seule, pas besoin de rebuild).
+Format CSV ou JSONL avec les colonnes `question` (obligatoire), `attendu` (réponse de référence, pour le juge)
+et `mots_cles` (groupes séparés par `;`, alternatives par `|`, ex. `remplac;12|douze`).
+
+Sur la VM, renseigner `BENCH_PASSWORD` : chaque run consomme des crédits Mistral.
 
 ## Langfuse : Cloud ou self-hosted
 
