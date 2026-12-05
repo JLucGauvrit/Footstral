@@ -27,6 +27,19 @@ class AgentRun:
             self._span.update(output=output)
 
     @property
+    def trace_id(self) -> Optional[str]:
+        return self._span.trace_id if self._span is not None else None
+
+    def score(self, name: str, value: float, comment: Optional[str] = None) -> None:
+        """Attach a numeric evaluation score to this run's trace (never fails the run)."""
+        if self._span is None:
+            return
+        try:
+            get_client().create_score(name=name, value=float(value), trace_id=self._span.trace_id, comment=comment)
+        except Exception:  # noqa: BLE001
+            pass
+
+    @property
     def trace_url(self) -> Optional[str]:
         if self._span is None:
             return None
@@ -53,6 +66,23 @@ def agent_run(name: str, input=None, session_id: Optional[str] = None) -> Iterat
     with langfuse.start_as_current_observation(as_type="span", name=name, input=input) as span:
         with propagate_attributes(trace_name=name, session_id=session_id, tags=["footstral"]):
             yield AgentRun(callbacks=[CallbackHandler()], span=span)
+
+
+@contextmanager
+def step(name: str, input=None) -> Iterator[dict]:
+    """A named span inside the current trace for work that is not an LLM call (SQL, Timestral).
+
+    Put the step's result in the yielded dict under "output"; it is recorded on the span.
+    """
+    holder: dict = {}
+    if not ENABLED:
+        yield holder
+        return
+    with get_client().start_as_current_observation(as_type="span", name=name, input=input) as span:
+        try:
+            yield holder
+        finally:
+            span.update(output=holder.get("output"))
 
 
 def check() -> bool:

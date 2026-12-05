@@ -33,6 +33,8 @@ services:
     environment:
       MISTRAL_API_KEY: ${MISTRAL_API_KEY:?MISTRAL_API_KEY manquant dans .env}
       MISTRAL_MODEL: ${MISTRAL_MODEL:-mistral-large-latest}
+      MISTRAL_SMALL_MODEL: ${MISTRAL_SMALL_MODEL:-mistral-small-latest}
+      TIMESTRAL_MODEL: ${TIMESTRAL_MODEL:-Timestral-123M}
       CLICKHOUSE_HOST: ${CLICKHOUSE_HOST:-}
       CLICKHOUSE_PORT: ${CLICKHOUSE_PORT:-8443}
       CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}

@@ -31,6 +31,11 @@ const MARKINGS = `
 const f2 = (v) => v.toFixed(2);
 const ARC_R = 2.55;
 const ARC_CIRC = 2 * Math.PI * ARC_R;
+const shortName = (name = "") => {
+  const parts = name.trim().split(/\s+/);
+  if (parts.length <= 1) return name.toUpperCase();
+  return (parts.slice(-2).join(" ").length <= 10 ? parts.slice(-2).join(" ") : parts[parts.length - 1]).toUpperCase();
+};
 
 export function pitchSVG(states, t, focusN) {
   let s = `<svg viewBox="-4 -4 113 76" class="pitch" role="img" aria-label="Positions des joueurs sur le terrain">${MARKINGS}`;
@@ -58,20 +63,20 @@ export function pitchSVG(states, t, focusN) {
   const [ballX, ballY] = ballAt(t);
   s += `<circle class="ball" cx="${f2(ballX)}" cy="${f2(ballY)}" r="0.85"/>`;
 
-  // Étiquette tactique centrée au-dessus de la joueuse survolée (en dessous si près du bord haut).
+  // Étiquette tactique centrée au-dessus du joueur survolé (en dessous si près du bord haut).
   if (focus) {
     const [x, y] = focus.p;
-    const label = `#${focus.st.player.n} ${focus.st.player.pos} · ${Math.round(focus.st.reserve)} %`;
-    const w = 23.5, h = 5.4, gap = 4.6, tip = 1.2;
+    const label = `${shortName(focus.st.player.name)} · ${Math.round(focus.st.reserve)} %`;
+    const w = Math.max(21, label.length * 1.38 + 3.2), h = 5.2, gap = 4.5, tip = 1.1;
     const above = y - gap - h > -3.5;
     const bx = Math.max(-3.5, Math.min(108.5 - w, x - w / 2));
     const by = above ? y - gap - h : y + gap;
     const edge = above ? by + h : by;
     const point = above ? edge + tip : edge - tip;
-    s += `<g class="callout"><rect x="${f2(bx)}" y="${f2(by)}" width="${w}" height="${h}" rx="0.8"/>`;
+    s += `<g class="callout"><rect x="${f2(bx)}" y="${f2(by)}" width="${w.toFixed(1)}" height="${h}" rx="0.8"/>`;
     s += `<rect class="callout-accent ${focus.st.status}" x="${f2(bx)}" y="${f2(by)}" width="1.1" height="${h}" rx="0.4"/>`;
     s += `<path d="M${f2(x - 1.1)} ${f2(edge)} L${f2(x)} ${f2(point)} L${f2(x + 1.1)} ${f2(edge)} Z"/>`;
-    s += `<text x="${f2(bx + w / 2 + 0.4)}" y="${f2(by + 3.55)}">${label}</text></g>`;
+    s += `<text x="${f2(bx + w / 2 + 0.4)}" y="${f2(by + 3.45)}">${label}</text></g>`;
   }
   return s + "</svg>";
 }
@@ -86,15 +91,17 @@ export function lineupSVG(players) {
   for (const pl of players) {
     const { x, y } = pl;
     const dash = (Math.max(0, Math.min(100, pl.forme)) / 100 * ARC_CIRC).toFixed(2);
-    s += `<g class="pl ${pl.level}${pl.changed ? " focus changed" : ""}" data-n="${pl.n}" tabindex="0" role="link" aria-label="${pl.aria}">`;
+    // Sans n° de l'effectif (joueur vu seulement par l'agent) : pas de fiche à ouvrir.
+    const link = pl.n != null ? ` data-n="${pl.n}" tabindex="0" role="link"` : ` role="img"`;
+    s += `<g class="pl ${pl.level}${pl.changed ? " focus changed" : ""}"${link} aria-label="${pl.aria}">`;
     if (pl.changed) {
       s += `<circle class="ring2" cx="${f2(x)}" cy="${f2(y)}" r="3.15"/>`;
     }
-    s += `<circle class="focus-ring" cx="${f2(x)}" cy="${f2(y)}" r="4.2"/>`;
+    s += `<circle class="focus-ring" cx="${f2(x)}" cy="${f2(y)}" r="3.15"/>`;
     s += `<circle class="track" cx="${f2(x)}" cy="${f2(y)}" r="${ARC_R}"/>`;
     s += `<circle class="arc" cx="${f2(x)}" cy="${f2(y)}" r="${ARC_R}" stroke-dasharray="${dash} ${ARC_CIRC.toFixed(2)}" transform="rotate(-90 ${f2(x)} ${f2(y)})"/>`;
     s += `<circle class="dot" cx="${f2(x)}" cy="${f2(y)}" r="2"/>`;
-    s += `<text class="num" x="${f2(x)}" y="${f2(y + 0.68)}">${pl.n}</text>`;
+    s += `<text class="num" x="${f2(x)}" y="${f2(y + 0.68)}">${pl.num ?? pl.n}</text>`;
     s += `<text class="pl-label" x="${f2(x)}" y="${f2(y + 5.4)}">${pl.label}</text></g>`;
   }
   return s + "</svg>";

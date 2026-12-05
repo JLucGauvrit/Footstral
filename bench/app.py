@@ -309,7 +309,7 @@ def load_match():
     if status != 200:
         msg = (f"**Backtest indisponible** (HTTP {status}) : {match}\n\n"
                "Le backend doit tourner avec les dépendances replay et `FOOTSTRAL_METRICA_DATA_DIR`.")
-        return msg, gr.update(choices=[], value=[]), None
+        return msg, gr.update(choices=[], value=[])
     choices = [(f"{i} · {pos} ({match['slotPlayers'][i]})", i) for i, pos in enumerate(match["slots"])]
     outfield = [i for i, pos in enumerate(match["slots"]) if pos != "GB"]
     subs = ", ".join(f"{s['pos']} à {s['time'] / 60:.0f}'" for s in match["realSubs"]) or "aucun"
@@ -318,7 +318,7 @@ def load_match():
             f"remplacements réels : {subs}  \n"
             f"Tranches de {match['step_s']} s, horizon {match['horizon_s'] // 60} min "
             f"({match['horizon_s'] // match['step_s']} tranches), q10/q50/q90.")
-    return info, gr.update(choices=choices, value=outfield), match
+    return info, gr.update(choices=choices, value=outfield)
 
 
 def backtest_grid(match: dict, slots: list[int], every_s: int) -> list[tuple[int, int]]:
@@ -430,9 +430,10 @@ def _by_slot(points: pd.DataFrame) -> pd.DataFrame:
     }).round(3).reset_index()
 
 
-def run_backtest(match, slots, every_s, concurrency):
-    if not match:
-        raise gr.Error("Match Metrica non chargé : vérifier le backend puis recharger la page.")
+def run_backtest(slots, every_s, concurrency):
+    status, match = _api("GET", "/api/replay/metrica/match")
+    if status != 200:
+        raise gr.Error(f"Match Metrica indisponible (HTTP {status}) : {match}")
     if not slots:
         raise gr.Error("Choisis au moins un poste.")
     grid = backtest_grid(match, [int(s) for s in slots], int(every_s))
@@ -522,7 +523,6 @@ def build_ui() -> gr.Blocks:
                 "de la grille, la prévision à 5 min est comparée à la distance réellement parcourue. "
                 "Les instants dont l'horizon traverse la mi-temps ou un remplacement sont exclus."
             )
-            match_state = gr.State()
             match_info = gr.Markdown("_Chargement du match…_")
             bt_slots = gr.CheckboxGroup(label="Postes évalués", choices=[])
             with gr.Row():
@@ -540,8 +540,8 @@ def build_ui() -> gr.Blocks:
             bt_cases = gr.Dataframe(label="Prévisions", interactive=False, wrap=True)
             bt_export = gr.File(label="Export CSV (un point par tranche prévue)")
 
-            demo.load(load_match, None, [match_info, bt_slots, match_state], api_name="load_match")
-            bt_btn.click(run_backtest, [match_state, bt_slots, bt_every, bt_concurrency],
+            demo.load(load_match, None, [match_info, bt_slots], api_name="load_match")
+            bt_btn.click(run_backtest, [bt_slots, bt_every, bt_concurrency],
                          [bt_summary, bt_plot, bt_horizon, bt_by_slot, bt_cases, bt_export],
                          api_name="run_backtest")
 

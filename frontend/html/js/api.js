@@ -90,3 +90,41 @@ export async function checkServices() {
     }
   }));
 }
+
+// ---------------------------------------------------------------- Load Guard (CONTRACT.md)
+// Un run d'agents dure 1 à 2 minutes : pas de délai court ici.
+
+async function call(url, options = {}, timeoutMs = 20000) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const r = await fetch(url, { ...options, signal: ctrl.signal, cache: "no-store" });
+    const raw = await r.text();
+    let data = null;
+    try { data = raw ? JSON.parse(raw) : null; } catch { /* réponse non JSON (page d'erreur du proxy) */ }
+    if (r.ok && data) return { ok: true, status: r.status, data };
+    const detail = data && typeof data.detail === "string" ? data.detail : "";
+    const fallback = r.status === 404 && !data ? "API introuvable : le backend n'est pas démarré" : `réponse ${r.status} du serveur`;
+    return { ok: false, status: r.status, error: detail || fallback };
+  } catch (err) {
+    const timeout = err && err.name === "AbortError";
+    return { ok: false, status: 0, error: timeout ? "l'agent n'a pas répondu à temps" : "serveur injoignable" };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const json = (body) => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+/** Lance les agents Load Guard ; le plan revient en attente de décision humaine. */
+export const runLoadGuard = (question) => call("/api/loadguard/run", json({ question }), 5 * 60 * 1000);
+
+/** État à jour d'un plan (pending, approved, rejected). */
+export const getPlan = (id) => call(`/api/plans/${encodeURIComponent(id)}`);
+
+/** Décision du staff, définitive : une 2e décision renvoie 409. */
+export const decidePlan = (id, action, comment = "") =>
+  call(`/api/plans/${encodeURIComponent(id)}/${action}`, json({ decided_by: "staff", comment }));
+
+/** Dernier backtest Timestral sur la saison 2025/26. */
+export const getBacktest = () => call("/api/backtest");
