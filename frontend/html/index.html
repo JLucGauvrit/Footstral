@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Footstral</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main>
+    <h1>Footstral</h1>
+    <p class="sub">Prévoir avec Timestral, prescrire avec Mistral.</p>
+
+    <section>
+      <h2>État des services</h2>
+      <ul id="status">
+        <li data-check="/api/health">Backend <span>…</span></li>
+        <li data-check="/api/clickhouse/ping">ClickHouse Cloud <span>…</span></li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>Demander à l'agent</h2>
+      <form id="ask">
+        <textarea name="question" rows="3" placeholder="Ex. : combien de billets prévoir pour le match de samedi ?" required></textarea>
+        <button type="submit">Envoyer</button>
+      </form>
+      <pre id="answer"></pre>
+      <a id="trace" href="#" target="_blank" rel="noopener" hidden>Voir la trace dans Langfuse</a>
+    </section>
+  </main>
+
+  <script>
+    document.querySelectorAll("[data-check]").forEach(async (li) => {
+      const span = li.querySelector("span");
+      try {
+        const r = await fetch(li.dataset.check);
+        span.textContent = r.ok ? "OK" : "erreur " + r.status;
+        span.className = r.ok ? "ok" : "ko";
+      } catch {
+        span.textContent = "injoignable";
+        span.className = "ko";
+      }
+    });
+
+    document.getElementById("ask").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const out = document.getElementById("answer");
+      const trace = document.getElementById("trace");
+      out.textContent = "…";
+      trace.hidden = true;
+      const r = await fetch("/api/agent/run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question: new FormData(e.target).get("question") }),
+      });
+      const data = await r.json();
+      out.textContent = r.ok ? data.answer : JSON.stringify(data, null, 2);
+      if (data.trace_url) { trace.href = data.trace_url; trace.hidden = false; }
+    });
+  </script>
+</body>
+</html>

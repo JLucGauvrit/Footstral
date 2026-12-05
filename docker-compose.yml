@@ -1,0 +1,193 @@
+# Footstral : squelette Docker Compose
+#
+#   frontend  nginx:alpine, sert le HTML/CSS statique et proxifie /api vers le backend
+#   backend   Python FastAPI + LangChain (Mistral), ClickHouse Cloud, traces Langfuse
+#
+# Observabilité Langfuse, deux modes :
+#   - Langfuse Cloud (par défaut, recommandé) : rien à lancer ici, renseigner
+#     LANGFUSE_PUBLIC_KEY / LANGFUSE_SECRET_KEY / LANGFUSE_HOST dans .env.
+#   - Langfuse self-hosted (optionnel) : COMPOSE_PROFILES=langfuse-local dans .env.
+#     Lance langfuse-web, langfuse-worker, Postgres, ClickHouse, Redis et MinIO
+#     (prévoir ~4 Go de RAM). Voir le README.
+#
+# Les variables viennent du fichier .env (copie de .env.example, jamais commité).
+
+name: footstral
+
+services:
+  frontend:
+    image: nginx:alpine
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "${FRONTEND_PORT:-8080}:80"
+    volumes:
+      - ./frontend/html:/usr/share/nginx/html:ro
+      - ./frontend/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    environment:
+      MISTRAL_API_KEY: ${MISTRAL_API_KEY:?MISTRAL_API_KEY manquant dans .env}
+      MISTRAL_MODEL: ${MISTRAL_MODEL:-mistral-large-latest}
+      CLICKHOUSE_HOST: ${CLICKHOUSE_HOST:-}
+      CLICKHOUSE_PORT: ${CLICKHOUSE_PORT:-8443}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-}
+      CLICKHOUSE_DATABASE: ${CLICKHOUSE_DATABASE:-default}
+      CLICKHOUSE_SECURE: ${CLICKHOUSE_SECURE:-true}
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+      # Langfuse Cloud UE par défaut. En self-hosted : http://langfuse-web:3000
+      LANGFUSE_HOST: ${LANGFUSE_HOST:-https://cloud.langfuse.com}
+      LANGFUSE_TRACING_ENVIRONMENT: ${LANGFUSE_TRACING_ENVIRONMENT:-hackathon}
+    expose:
+      - "8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  # ---------------------------------------------------------------------------
+  # Langfuse self-hosted (profil "langfuse-local", désactivé par défaut).
+  # Adapté du docker-compose officiel : github.com/langfuse/langfuse
+  # Les variables sont préfixées LF_ pour ne pas se mélanger avec ClickHouse Cloud.
+  # ---------------------------------------------------------------------------
+  langfuse-worker:
+    image: docker.langfuse.com/langfuse/langfuse-worker:${LF_IMAGE_TAG:-4}
+    profiles: ["langfuse-local"]
+    restart: unless-stopped
+    depends_on: &langfuse-depends-on
+      lf-postgres:
+        condition: service_healthy
+      lf-minio:
+        condition: service_healthy
+      lf-redis:
+        condition: service_healthy
+      lf-clickhouse:
+        condition: service_healthy
+    environment: &langfuse-env
+      NEXTAUTH_URL: ${LF_PUBLIC_URL:-http://localhost:3000}
+      DATABASE_URL: postgresql://postgres:${LF_POSTGRES_PASSWORD:-postgres}@lf-postgres:5432/postgres
+      SALT: ${LF_SALT:-changeme-salt}
+      ENCRYPTION_KEY: ${LF_ENCRYPTION_KEY:-0000000000000000000000000000000000000000000000000000000000000000}
+      TELEMETRY_ENABLED: "false"
+      CLICKHOUSE_MIGRATION_URL: clickhouse://lf-clickhouse:9000
+      CLICKHOUSE_URL: http://lf-clickhouse:8123
+      CLICKHOUSE_USER: clickhouse
+      CLICKHOUSE_PASSWORD: ${LF_CLICKHOUSE_PASSWORD:-clickhouse}
+      CLICKHOUSE_CLUSTER_ENABLED: "false"
+      LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
+      LANGFUSE_S3_EVENT_UPLOAD_REGION: auto
+      LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: minio
+      LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: ${LF_MINIO_PASSWORD:-miniosecret}
+      LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://lf-minio:9000
+      LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
+      LANGFUSE_S3_EVENT_UPLOAD_PREFIX: events/
+      LANGFUSE_S3_MEDIA_UPLOAD_BUCKET: langfuse
+      LANGFUSE_S3_MEDIA_UPLOAD_REGION: auto
+      LANGFUSE_S3_MEDIA_UPLOAD_ACCESS_KEY_ID: minio
+      LANGFUSE_S3_MEDIA_UPLOAD_SECRET_ACCESS_KEY: ${LF_MINIO_PASSWORD:-miniosecret}
+      LANGFUSE_S3_MEDIA_UPLOAD_ENDPOINT: http://lf-minio:9000
+      LANGFUSE_S3_MEDIA_UPLOAD_FORCE_PATH_STYLE: "true"
+      LANGFUSE_S3_MEDIA_UPLOAD_PREFIX: media/
+      REDIS_HOST: lf-redis
+      REDIS_PORT: "6379"
+      REDIS_AUTH: ${LF_REDIS_PASSWORD:-myredissecret}
+
+  langfuse-web:
+    image: docker.langfuse.com/langfuse/langfuse:${LF_IMAGE_TAG:-4}
+    profiles: ["langfuse-local"]
+    restart: unless-stopped
+    depends_on: *langfuse-depends-on
+    ports:
+      - "${LF_PORT:-3000}:3000"
+    environment:
+      <<: *langfuse-env
+      NEXTAUTH_SECRET: ${LF_NEXTAUTH_SECRET:-changeme-nextauth}
+      # Création automatique de l'orga, du projet et des clés au premier démarrage
+      LANGFUSE_INIT_ORG_ID: footstral
+      LANGFUSE_INIT_ORG_NAME: Footstral
+      LANGFUSE_INIT_PROJECT_ID: footstral
+      LANGFUSE_INIT_PROJECT_NAME: Footstral
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+      LANGFUSE_INIT_USER_EMAIL: ${LF_ADMIN_EMAIL:-}
+      LANGFUSE_INIT_USER_NAME: ${LF_ADMIN_NAME:-admin}
+      LANGFUSE_INIT_USER_PASSWORD: ${LF_ADMIN_PASSWORD:-}
+
+  lf-clickhouse:
+    image: docker.io/clickhouse/clickhouse-server:26.3.62.3
+    profiles: ["langfuse-local"]
+    restart: unless-stopped
+    user: "101:101"
+    environment:
+      CLICKHOUSE_DB: default
+      CLICKHOUSE_USER: clickhouse
+      CLICKHOUSE_PASSWORD: ${LF_CLICKHOUSE_PASSWORD:-clickhouse}
+    volumes:
+      - lf_clickhouse_data:/var/lib/clickhouse
+      - lf_clickhouse_logs:/var/log/clickhouse-server
+    healthcheck:
+      test: wget --no-verbose --tries=1 --spider http://localhost:8123/ping || exit 1
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  lf-minio:
+    image: cgr.dev/chainguard/minio
+    profiles: ["langfuse-local"]
+    restart: unless-stopped
+    entrypoint: sh
+    command: -c 'mkdir -p /data/langfuse && minio server --address ":9000" --console-address ":9001" /data'
+    environment:
+      MINIO_ROOT_USER: minio
+      MINIO_ROOT_PASSWORD: ${LF_MINIO_PASSWORD:-miniosecret}
+    volumes:
+      - lf_minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 2s
+      timeout: 5s
+      retries: 10
+
+  lf-redis:
+    image: docker.io/redis:7
+    profiles: ["langfuse-local"]
+    restart: unless-stopped
+    command: --requirepass ${LF_REDIS_PASSWORD:-myredissecret} --maxmemory-policy noeviction
+    volumes:
+      - lf_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${LF_REDIS_PASSWORD:-myredissecret}", "ping"]
+      interval: 3s
+      timeout: 10s
+      retries: 10
+
+  lf-postgres:
+    image: docker.io/postgres:17
+    profiles: ["langfuse-local"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${LF_POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: postgres
+      TZ: UTC
+      PGTZ: UTC
+    volumes:
+      - lf_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  lf_postgres_data:
+  lf_clickhouse_data:
+  lf_clickhouse_logs:
+  lf_minio_data:
+  lf_redis_data:
