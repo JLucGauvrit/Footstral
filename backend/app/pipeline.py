@@ -10,6 +10,7 @@ The LLMs never compute a number: every figure they cite comes from SQL, the rule
 import json
 import logging
 import os
+import re
 import time
 import uuid
 from datetime import date, datetime, timezone
@@ -77,7 +78,11 @@ def ask(agent: str, model: str, system: str, user: str, meter: Meter, callbacks:
     """One LLM call that must answer in JSON."""
     from langchain_mistralai import ChatMistralAI
 
-    llm = ChatMistralAI(model=model, temperature=0.1).bind(response_format={"type": "json_object"})
+    # Large 4 is a reasoning model: long thinking makes calls slow (and the network cuts very long ones), so keep it short
+    effort = os.getenv("REASONING_EFFORT_LARGE", "low") if "large" in model else "none"
+    llm = ChatMistralAI(model=model, temperature=0.1, model_kwargs={"reasoning_effort": effort}).bind(
+        response_format={"type": "json_object"}
+    )
     last: Exception | None = None
     for attempt in range(LLM_ATTEMPTS):  # the API sometimes answers 5xx, or the model returns broken JSON
         try:
@@ -274,12 +279,16 @@ def run(question: str, club_id: int, cutoff: date, store, club_name: str = "") -
                      'Answer JSON: {"verdict": "ok|caution", "summary": str}.',
                      json.dumps({"checks": checks}, ensure_ascii=False), meter, cb)
         critic["flags"] = checks
+        # the model sometimes refers to "check #1": meaningless to a coach, so remove it
+        critic["summary"] = re.sub(r"\s*\(?\bchecks?\s*#?\d+\)?", "", str(critic.get("summary", "")), flags=re.I).strip()
         outputs.append(("critic", critic))
 
         # drafter writes the sentence for the coach (Large)
         msg = ask("drafter_message", LARGE,
-                  "Write the message to the coach in French, 4 to 6 sentences. Say who starts, who comes on late and who rests, "
-                  "and why (load, injury, forecast). A forecast is an 'expected value' of goals plus assists per 90 minutes; it can sit "
+                  "Write a short summary for the coach in French: 3 to 4 sentences, no list of every player (the screen already "
+                  "shows the full lineup). Give the 2 or 3 decisions that matter most: the attackers or midfielders who start with "
+                  "their forecast, who rests and why (injury, load), who is limited. End with the main uncertainty. "
+                  "A forecast is an 'expected value' of goals plus assists per 90 minutes; it can sit "
                   "above the q10-q90 range because rare big games pull it up, so call it 'valeur attendue'. Every forecast number "
                   "must be followed by its q10-q90 range, never alone. "
                   "Use only numbers present in the data. Do not claim that rotating prevents injuries. "

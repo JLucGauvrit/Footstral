@@ -1,162 +1,308 @@
 # Footstral
 
-Hackathon « Ahead of Time » Mistral × ClickHouse, Paris, 5 décembre 2026.
-Prévoir avec Timestral, prescrire avec Mistral Large, tout stocker dans ClickHouse, tout tracer dans Langfuse.
+**Forecast player load from live tracking data, and turn it into a coaching decision before fatigue becomes injury.**
+
+Footstral was built for the *Ahead of Time* hackathon (Mistral × ClickHouse, Paris, December 5, 2026). It combines three steps:
+
+- **Forecast** with **Timestral**, a time-series foundation model. It predicts a player's heart rate and running distance over the next five minutes, with uncertainty bands (q10 / q50 / q90).
+- **Prescribe** with **Mistral Large**, an agent that reads the evidence and the forecast through tool calls and returns one structured recommendation: *continue*, *check in with the player*, or *prepare a substitute*.
+- **Store and trace** everything. Observations, forecasts and decisions live in **ClickHouse**, and every agent run is traced end to end in **Langfuse**.
+
+---
+
+## Table of contents
+
+- [How it works](#how-it-works)
+- [Architecture](#architecture)
+- [Quick start (Docker)](#quick-start-docker)
+- [Running the forecasting API locally](#running-the-forecasting-api-locally)
+- [API reference](#api-reference)
+- [Prior-match index from IDSSE](#prior-match-index-from-idsse)
+- [Agent benchmark](#agent-benchmark)
+- [Observability with Langfuse](#observability-with-langfuse)
+- [Deployment](#deployment)
+- [Configuration and secrets](#configuration-and-secrets)
+
+---
+
+## How it works
+
+1. **Ingest.** Raw sensor or tracking data is resampled into 30-second windows: heart rate in bpm, distance covered in metres. Two sources are supported:
+   - **SoccerMon**: wearable data from an elite women's team, using the July 11, 2020 session.
+   - **Metrica Sports**: open match tracking data, replayed in the browser on a live pitch view.
+2. **Forecast.** At any cutoff, Timestral uses the observations available up to that point to forecast the next ten windows. Choose 28M, 123M or 209M in Direct for the next cardio and distance forecasts. The backend loads the selected pinned checkpoint on demand.
+3. **Decide.** The Mistral agent calls its tools to read the evidence and request the forecast. It then returns a structured verdict (`action`, `signal`, `forecast`, `uncertainty`), which is validated against a strict schema. If no Mistral key is configured, a deterministic local rule produces the advice, so the pipeline always answers.
+4. **Persist and trace.** Each run gets a `run_id`. Its inputs, forecast and advice are written to ClickHouse, and the full LLM interaction is recorded as a Langfuse trace.
 
 ## Architecture
 
 ```
-navigateur ──► frontend (nginx:alpine, :8080)
-                 ├── /        HTML/CSS statique (frontend/html)
-                 └── /api/*   ──► backend (FastAPI + LangChain, :8000 interne)
-                                    ├── Mistral API (langchain-mistralai)
-                                    ├── ClickHouse Cloud (clickhouse-connect, HTTPS 8443)
-                                    └── Langfuse (callback LangChain, une trace par run)
+browser ──► frontend (nginx:alpine, :8080)
+              ├── /        static HTML / CSS / JS (frontend/html)
+              └── /api/*   ──► backend (FastAPI + LangChain, internal :8000)
+                                 ├── Timestral          (time-series forecasting)
+                                 ├── Mistral API        (langchain-mistralai)
+                                 ├── ClickHouse         (Cloud over HTTPS :8443, or embedded locally)
+                                 └── Langfuse           (LangChain callback, one trace per run)
 ```
 
-| Service | Image | Rôle |
+| Service | Image | Role |
 |---|---|---|
-| `frontend` | `nginx:alpine` | Sert `frontend/html`, proxifie `/api` vers le backend. Remplaçable par n'importe quel build statique (Vite, etc.) déposé dans `frontend/html`. |
-| `backend` | `python:3.12-slim` (build local) | API FastAPI, agent LangChain Mistral, client ClickHouse Cloud, traces Langfuse. |
-| `langfuse-*`, `lf-*` | officielles Langfuse | Langfuse self-hosted, **désactivé par défaut** (profil `langfuse-local`). |
+| `frontend` | `nginx:alpine` | Serves the static app in `frontend/html` (pitch replay, forecast charts, player cards) and proxies `/api` to the backend. Any static build (Vite, etc.) can be dropped into `frontend/html`. |
+| `backend` | `python:3.12-slim` (local build) | FastAPI service: forecasting, Mistral agent, ClickHouse client and Langfuse tracing. |
+| `bench` | `python:3.12-slim` (local build) | Gradio app for benchmarking the agent (see [Agent benchmark](#agent-benchmark)). |
+| `langfuse-*`, `lf-*` | official Langfuse images | Optional self-hosted Langfuse stack, **disabled by default** (`langfuse-local` profile). |
 
-## Démarrage
+**Backend modules** (`backend/app/`)
+
+| Module | Responsibility |
+|---|---|
+| `main.py` | FastAPI app, routes and CORS |
+| `replay_data.py` | Loads SoccerMon sensor data and resamples it into 30-second windows |
+| `metrica.py` | Reads the Metrica match files shared with the frontend and tracks each position across substitutions |
+| `replay_forecast.py` | Timestral inference and quantile forecasts |
+| `replay_coach.py` | Mistral tool-calling agent, local fallback rule, ClickHouse persistence and Langfuse tracing |
+| `replay_api.py` | Replay forecast endpoints |
+| `agent.py` | General-purpose LangChain agent behind `/api/agent/run` |
+| `db.py`, `observability.py` | ClickHouse and Langfuse clients |
+
+## Quick start (Docker)
 
 ```bash
-cp .env.example .env    # puis remplir les clés
+cp .env.example .env          # then fill in your keys
 docker compose up -d --build
 ```
 
-- Interface : http://localhost:8080
-- `GET /api/health` : le backend répond
-- `GET /api/clickhouse/ping` : version de ClickHouse Cloud
-- `GET /api/langfuse/ping` : clés Langfuse valides
-- `POST /api/agent/run` `{"question": "..."}` : lance l'agent, renvoie la réponse et `trace_url`
+| URL | Description |
+|---|---|
+| http://localhost:8080 | Web interface |
+| http://localhost:7860 | Agent benchmark (Gradio) |
+| `GET /api/health` | Backend liveness check |
+| `GET /api/clickhouse/ping` | ClickHouse Cloud version |
+| `GET /api/langfuse/ping` | Checks that the Langfuse keys are valid |
+| `POST /api/agent/run` `{"question": "..."}` | Runs the agent and returns its answer with a `trace_url` |
 
-## Langfuse : Cloud ou self-hosted
+## Running the forecasting API locally
 
-**Par défaut : Langfuse Cloud.** Rien à héberger, et le lien du projet est partageable tel quel avec les juges.
-Créer un projet sur https://cloud.langfuse.com, copier les clés dans `.env`.
+SoccerMon reads raw measurements from `soccermon_samples` in the configured ClickHouse database, both locally and in production. The table stores `session_date`, `player_name`, `time`, `heart_rate` and `speed`. Import the raw session with its sensor times and repeated readings intact. The replay stores its forecasts and decisions in an **embedded ClickHouse** instance under `.tmp/codex/replay-api/clickhouse` by default. Mistral and Langfuse keys are optional.
 
-**Option : self-hosted sur la VM.** Langfuse v3+ exige Postgres, ClickHouse, Redis et un stockage S3 (MinIO),
-soit 6 conteneurs et environ 4 Go de RAM. Pour l'activer, décommenter le bloc « Option B » de `.env`
-(`COMPOSE_PROFILES=langfuse-local`, secrets `LF_*`). L'organisation, le projet, l'utilisateur admin et les clés
-API sont créés au premier démarrage. Interface sur `http://<vm>:3000`.
-Les juges devront pouvoir joindre cette URL pour ouvrir les traces.
+Set the `CLICKHOUSE_*` connection variables in `.env`, then run this command from the repository root.
 
-## Déploiement homelab
+```bash
+FOOTSTRAL_FRONTEND_ORIGIN=http://localhost:8080 \
+uv run --no-project --python 3.13 --with-requirements backend/requirements-replay.txt \
+  uvicorn app.main:app --app-dir backend --env-file .env --host 127.0.0.1 --port 8000
+```
 
-`.github/workflows/deploy.yml` tourne sur le runner self-hosted (label `homelab`) à chaque push sur `main` :
-`docker compose --env-file /srv/footstral/.env up -d --build`.
+| Variable | Purpose |
+|---|---|
+| `CLICKHOUSE_DATABASE` | Database containing `soccermon_samples` (defaults to `default`) |
+| `FOOTSTRAL_FRONTEND_ORIGIN` | Exact origin of the frontend, allowed through CORS when the frontend and the API run on different origins |
+| `FOOTSTRAL_REPLAY_DB` | Directory of the embedded ClickHouse database |
+| `FOOTSTRAL_SUBJECTIVE_ZIP` | SoccerMon subjective-data archive |
+| `FOOTSTRAL_METRICA_DATA_DIR` | Directory holding `match.json` and `match.bin`, usually `frontend/html/data`. Enables the Metrica endpoint |
 
-Le `.env` vit **sur la VM**, hors du dépôt, car `actions/checkout` efface les fichiers non suivis.
-Il est réécrit à chaque déploiement à partir des secrets GitHub (Settings > Secrets and variables > Actions) :
-`MISTRAL_API_KEY`, `CLICKHOUSE_HOST`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD`,
-`LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_HOST`.
-Les autres variables prennent leur valeur par défaut de `docker-compose.yml`.
+When the frontend and the API are served from different origins, set the frontend's API base URL to `http://127.0.0.1:8000`. When both share an origin, the existing `/api` proxy works as is.
 
-Une seule fois sur la VM, donner le dossier à l'utilisateur du runner (qui n'a pas sudo) :
+## API reference
+
+### `POST /api/replay/forecast`: SoccerMon
+
+```bash
+curl -sS -X POST http://127.0.0.1:8000/api/replay/forecast \
+  -H 'Content-Type: application/json' \
+  --data '{"sensor_as_of":"2020-07-11T12:32:30"}'
+```
+
+| Field | Description |
+|---|---|
+| `sensor_as_of` | Cutoff in the sensor's local time, to the second, with no timezone suffix |
+| `player_id` | Optional for the player in the bundled extract |
+| `checkpoint` | `28M` (default), `123M` or `209M` |
+
+Each call computes a new forecast from the data available at the cutoff. The frontend uses the same endpoint for the manual refresh button and for auto-refresh.
+
+**Response**
+
+- `series.hr_bpm` and `series.distance_m` each contain a `history` and ten `forecast` points with `q10`, `q50` and `q90`. `x` is the offset in seconds from the cutoff, and `window_end` is the sensor time at which the window ends. Units are bpm and metres per 30-second window.
+- `run_id`, `sensor_as_of`, `checkpoint` and `coach_advice` identify the computation and the recommendation.
+- The two injury probabilities and the match minute are `null` for this session.
+
+### `POST /api/replay/metrica/forecast`: live match tracking
+
+Requires `FOOTSTRAL_METRICA_DATA_DIR`. The endpoint reads the same `match.json` and `match.bin` files as the pitch view, so the forecast always matches what is on screen.
+
+```bash
+curl -sS -X POST http://127.0.0.1:8000/api/replay/metrica/forecast \
+  -H 'Content-Type: application/json' --data '{"slot":7,"as_of_s":3000}'
+```
+
+| Field | Description |
+|---|---|
+| `slot` | Zero-based Metrica position index |
+| `as_of_s` | Replay time in seconds |
+| `checkpoint` | `28M` (default), `123M` or `209M` |
+
+- The selected Timestral model forecasts ten windows of distance covered, in metres.
+- History restarts at half-time and whenever a real substitution happens at that position. The endpoint returns `422` until the current segment has four valid windows.
+- `player_id` identifies the Metrica starter when known. Substitutes are tracked by position, because the frontend binary does not include their identifiers.
+
+## Prior-match index from IDSSE
+
+The IDSSE loader uses the `PersonId` from the official match sheet to link each track to its player. For each match, put the three XML files of the release in `--data`, named `J03WOH.xml`, `J03WOH-events.xml` and `J03WOH-tracking.xml`, and so on. [IDSSE release and files](https://figshare.com/articles/dataset/An_integrated_dataset_of_spatiotemporal_and_event_data_in_elite_soccer/28196177)
+
+```bash
+PYTHONPATH=backend uv run --no-project --python 3.13 --with-requirements backend/requirements-replay.txt \
+  python -m app.idsse_index --data .tmp/codex/prior-matches \
+  --database .tmp/codex/prior-matches/clickhouse J03WOH J03WOY J03WPY
+```
+
+The ClickHouse index orders windows by player, fixture date, match, period and game time. Distance is the sum of displacements between consecutive positions of the 25 Hz tracking. It stays unknown below 99% coverage, and period starts and ends bound the computation. The `prior_fixtures` query selects fixtures that ended before the current match's kick-off, and observations whose window has ended at the cutoff. Timestamps act as the replay's simulated availability.
+
+```bash
+PYTHONPATH=backend uv run --no-project --python 3.13 --with-requirements backend/requirements-replay.txt \
+  python -m app.idsse_backtest --database .tmp/codex/prior-matches/clickhouse \
+  --match DFL-MAT-J03WPY --output .tmp/codex/prior-matches/backtest.json
+```
+
+On the same start points, spaced five minutes apart, the test compares Timestral-28M fed with the current half, with the current match, and with the current match enriched by the same player's median profile over prior fixtures. The profile is aligned by period and 30-second window. The score reports the number of cases and players, the absolute error per window and in total, q10–q90 coverage, and the spread of the medians. Observations from the held-out match after the cutoff are used for scoring.
+
+## Agent benchmark
+
+A Gradio app at http://localhost:7860 (`BENCH_PORT`) calls `POST /api/agent/run` just like the frontend does.
+
+- **Single question**: answer, latency and a link to the Langfuse trace.
+- **Benchmark**: replays a question set (N repetitions, M concurrent calls) and reports success rate, mean / p50 / p95 latency, expected-keyword coverage, and a 0–10 score from a Mistral LLM judge when `MISTRAL_API_KEY` is set. Results can be exported to CSV.
+- All traces from one run share a Langfuse session, `bench-<date>-<id>`, shown at the top of the results.
+
+Datasets live in `bench/datasets/`. They are mounted read-only, so edits need no rebuild. Accepted formats are CSV and JSONL, with these columns:
+
+| Column | Required | Description |
+|---|---|---|
+| `question` | yes | Prompt sent to the agent |
+| `attendu` | no | Reference answer, used by the judge |
+| `mots_cles` | no | Keyword groups separated by `;`, with alternatives separated by `\|`, e.g. `remplac;12\|douze` |
+
+> Set `BENCH_PASSWORD` on any shared deployment. Every run uses Mistral credits.
+
+## Observability with Langfuse
+
+**Default: Langfuse Cloud.** There is nothing to host, and the project link can be shared directly with reviewers. Create a project at https://cloud.langfuse.com and copy its keys into `.env`.
+
+**Optional: self-hosted.** Langfuse v3+ needs Postgres, ClickHouse, Redis and S3-compatible storage (MinIO): six containers and about 4 GB of RAM. To enable it, uncomment the *Option B* block in `.env` (`COMPOSE_PROFILES=langfuse-local` and the `LF_*` secrets). The organization, project, admin user and API keys are created on first start. The UI is served at `http://<host>:3000`, and that URL must be reachable by anyone who needs to open the traces.
+
+## Deployment
+
+`.github/workflows/deploy.yml` runs on a self-hosted GitHub Actions runner (label `homelab`) on every push to `main`:
+
+```bash
+docker compose --env-file /srv/footstral/.env up -d --build
+```
+
+The `.env` file lives **on the host, outside the repository**, because `actions/checkout` removes untracked files. It is regenerated on every deployment from these GitHub repository secrets: `MISTRAL_API_KEY`, `CLICKHOUSE_HOST`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_HOST`. All other variables use the defaults in `docker-compose.yml`.
+
+One-time host setup, which gives the runner user (who has no sudo) ownership of the directory:
 
 ```bash
 sudo mkdir -p /srv/footstral
-sudo chown <utilisateur-du-runner>: /srv/footstral && sudo chmod 700 /srv/footstral
-sudo usermod -aG docker <utilisateur-du-runner>   # puis redémarrer le service du runner
+sudo chown <runner-user>: /srv/footstral && sudo chmod 700 /srv/footstral
+sudo usermod -aG docker <runner-user>   # then restart the runner service
 ```
 
-Autre chemin : définir la variable de dépôt `ENV_FILE` (Settings > Secrets and variables > Actions > Variables).
+To use a different path, set the `ENV_FILE` repository variable.
 
-## Secrets
+## Configuration and secrets
 
-Aucun secret dans le dépôt. `.env` est ignoré par git, seul `.env.example` est versionné.
+No secret is committed to this repository. `.env` is git-ignored, and only `.env.example` is versioned. See `.env.example` for the full list of settings: frontend and bench ports, Mistral model, ClickHouse connection, and Langfuse mode.
 
 ---
 
-# Load Guard : l'agent d'avant-match (piste Open)
+# Load Guard: the pre-match agent (Open track)
 
-Avant un match, le staff veut savoir **qui démarre, qui entre vers la 60e minute, qui se repose**, et pour combien de minutes.
-Load Guard prévoit la production offensive de chaque joueur (buts + passes par 90 minutes) avec Timestral, applique des plafonds de minutes selon la charge et les blessures, puis propose une composition **que le staff approuve ou rejette**. Rien ne s'exécute sans approbation, et l'exécution est simulée.
+Before a match, the staff wants to know **who starts, who comes on around the 60th minute, and who rests**, and for how many minutes.
+Load Guard forecasts each player's attacking output (goals + assists per 90 minutes) with Timestral, applies minute caps based on workload and injuries, then proposes a line-up **that the staff approves or rejects**. Nothing runs without approval, and execution is simulated.
 
-**Ce que ça ne fait pas :** prédire les blessures, ni prouver que la rotation les évite. Les seuils de risque (charge, matchs enchaînés, blessure récente) sont des règles de bon sens à régler avec un staff, pas un modèle appris.
+**What it does not do:** predict injuries, or prove that rotation prevents them. The risk thresholds (workload, congested fixtures, recent injury) are common-sense rules to be tuned with a staff, not a learned model.
 
-## Comment ça marche
+## How it works
 
 ```
-question du coach
-  └─ orchestrateur (Mistral Large 4) : planifie les étapes
-       ├─ agent données   : SQL dans ClickHouse (charge 28 j, matchs sur 10 j, jours depuis la blessure)
-       ├─ règles de risque : vert / orange / rouge, plafonds de minutes (code, sans LLM)
-       ├─ agent prévision : Timestral (buts + passes /90, 21 quantiles), prévisions stockées dans ClickHouse
-       ├─ rédacteur (Large 4) : propose la composition 4-3-3
-       ├─ garde-fou (code) : formation, plafonds, rouges au repos ; sinon plan de secours par règles
-       ├─ critique (code + petit modèle) : fourchettes larges, titulaires à risque, conflits
-       ├─ rédacteur : message au coach, chaque prévision avec sa fourchette q10 à q90
-       └─ juge (petit modèle) : les chiffres du message viennent-ils des données ?
-  └─ plan "en attente" -> le staff approuve ou rejette -> action_log (ClickHouse)
+coach question
+  └─ orchestrator (Mistral Large 4): plans the steps
+       ├─ data agent      : SQL in ClickHouse (28-day load, matches in 10 days, days since injury)
+       ├─ risk rules      : green / orange / red, minute caps (code, no LLM)
+       ├─ forecast agent  : Timestral (goals + assists /90, 21 quantiles), forecasts stored in ClickHouse
+       ├─ writer (Large 4): proposes the 4-3-3 line-up
+       ├─ guardrail (code): formation, caps, reds rested; otherwise a rule-based fallback plan
+       ├─ critic (code + small model): wide ranges, at-risk starters, conflicts
+       ├─ writer          : message to the coach, each forecast with its q10 to q90 range
+       └─ judge (small model): do the numbers in the message come from the data?
+  └─ "pending" plan -> the staff approves or rejects -> action_log (ClickHouse)
 ```
 
-Les LLM ne calculent aucun chiffre : ils citent ceux du SQL, des règles et de Timestral.
-Chaque run produit **une trace Langfuse** (appels LLM, étape SQL, étape Timestral) avec 5 scores : `caps_respected` (plafonds respectés), `grounded_numbers` (chiffres fondés, juge LLM), `mae_ratio_vs_last_value` et `ranking_corr` (backtest), `cost_usd` (coût du run, calculé depuis les tokens et les tarifs Mistral).
+The LLMs compute no numbers: they quote those from SQL, the rules and Timestral.
+Each run produces **one Langfuse trace** (LLM calls, SQL step, Timestral step) with 5 scores: `caps_respected` (caps respected), `grounded_numbers` (numbers grounded in data, LLM judge), `mae_ratio_vs_last_value` and `ranking_corr` (backtest), `cost_usd` (run cost, computed from tokens and Mistral pricing).
 
-## Données
+## Data
 
-Transfermarkt, via deux jeux publics : [dcaribou/transfermarkt-datasets](https://github.com/dcaribou/transfermarkt-datasets) (matchs, minutes, buts, passes) et [salimt/football-datasets](https://github.com/salimt/football-datasets) (blessures).
-Périmètre : 5 grands championnats, saisons 2018/19 à 2025/26, joueurs avec au moins 60 matchs de championnat : **2 623 joueurs, 440 949 apparitions (toutes compétitions), 31 007 blessures**, dans ClickHouse Cloud.
-Il n'y a **pas de xG** dans ces données : la mesure est buts + passes par 90 minutes. Une apparition de moins de 20 minutes compte comme manquante (NaN), jamais comme 0.
+Transfermarkt, through two public datasets: [dcaribou/transfermarkt-datasets](https://github.com/dcaribou/transfermarkt-datasets) (matches, minutes, goals, assists) and [salimt/football-datasets](https://github.com/salimt/football-datasets) (injuries).
+Scope: the top 5 leagues, seasons 2018/19 to 2025/26, players with at least 60 league matches: **2,623 players, 440,949 appearances (all competitions), 31,007 injuries**, in ClickHouse Cloud.
+There is **no xG** in this data: the measure is goals + assists per 90 minutes. An appearance shorter than 20 minutes counts as missing (NaN), never as 0.
 
-## Backtest (données jamais vues)
+## Backtest (unseen data)
 
-Saison 2025/26, 6 dates d'origine (1er oct., 15 nov., 1er janv., 15 fév., 1er avril, 1er mai). À chaque date, Timestral ne voit que le passé et prévoit les 3 matchs suivants de chaque attaquant et milieu actif.
-Comparaison avec « même valeur que le dernier match » et « moyenne des 5 derniers ».
+Season 2025/26, 6 origin dates (Oct 1, Nov 15, Jan 1, Feb 15, Apr 1, May 1). At each date, Timestral only sees the past and forecasts the next 3 matches of every active forward and midfielder.
+Compared with "same value as the last match" and "average of the last 5".
 
-4 636 cas, 935 joueurs, 6 origines. MAE = erreur absolue moyenne (plus bas = mieux). Le « ratio » compare à « dernier match » (sous 1 = meilleur). Le Spearman mesure si l'ordre prévu des joueurs colle à l'ordre réel (plus haut = mieux).
+4,636 cases, 935 players, 6 origins. MAE = mean absolute error (lower is better). The "ratio" compares with "last match" (below 1 = better). Spearman measures whether the forecast ranking of players matches the actual ranking (higher is better).
 
-| Prévision | MAE | Dernier match | Moy. 5 derniers | Ratio | Couverture q10-q90 | Spearman |
+| Forecast | MAE | Last match | Avg. last 5 | Ratio | q10-q90 coverage | Spearman |
 |---|---|---|---|---|---|---|
-| Timestral-123M, médiane | 0,374 | 0,556 | 0,530 | **0,67** | 0,89 | 0,157 |
-| Timestral-123M, valeur attendue | 0,592 | 0,556 | 0,530 | 1,06 | 0,89 | **0,216** |
-| Timestral-209M, médiane | 0,372 | 0,556 | 0,530 | **0,67** | 0,87 | 0,122 |
-| Timestral-209M, valeur attendue | 0,603 | 0,556 | 0,530 | 1,09 | 0,87 | **0,218** |
-| base « dernier match » | 0,556 | | | | | 0,102 |
-| base « moyenne des 5 derniers » | 0,530 | | | | | 0,144 |
+| Timestral-123M, median | 0.374 | 0.556 | 0.530 | **0.67** | 0.89 | 0.157 |
+| Timestral-123M, expected value | 0.592 | 0.556 | 0.530 | 1.06 | 0.89 | **0.216** |
+| Timestral-209M, median | 0.372 | 0.556 | 0.530 | **0.67** | 0.87 | 0.122 |
+| Timestral-209M, expected value | 0.603 | 0.556 | 0.530 | 1.09 | 0.87 | **0.218** |
+| "last match" baseline | 0.556 | | | | | 0.102 |
+| "average of last 5" baseline | 0.530 | | | | | 0.144 |
 
-Lecture honnête :
-- La **médiane** de Timestral se trompe nettement moins qu'un « dernier match » sur un match typique, mais surtout parce que la bonne réponse est souvent 0.
-- La **valeur attendue** (moyenne des quantiles) a une erreur plus grande, mais elle **classe mieux** les joueurs : c'est elle qui sert à choisir. Le signal de classement reste faible.
-- La fourchette q10 à q90 contient environ 87 à 89 % des résultats réels (idéal : 80 %), donc légèrement trop large.
-- Le plus gros ratage : des joueurs qui marquent beaucoup en peu de minutes (ex. un 10,6 par 90 pour un joueur prévu à 1,2). Les buts sont rares et le modèle ne peut pas les anticiper.
-- Le modèle 209M n'apporte presque rien de plus que le 123M.
+An honest reading:
+- Timestral's **median** is clearly less wrong than "last match" on a typical match, but mostly because the right answer is often 0.
+- The **expected value** (mean of the quantiles) has a larger error, but it **ranks players better**: that is what the selection uses. The ranking signal remains weak.
+- The q10 to q90 range contains about 87 to 89% of actual outcomes (ideal: 80%), so it is slightly too wide.
+- The biggest misses: players who score a lot in few minutes (e.g. 10.6 per 90 for a player forecast at 1.2). Goals are rare and the model cannot anticipate them.
+- The 209M model adds almost nothing over the 123M.
 
-## Lancer le projet
+## Running the project
 
 ```bash
-cp .env.example .env     # puis remplir les clés (Mistral, ClickHouse, Langfuse)
-python scripts/check_connections.py   # vérifie les trois services
-python scripts/load_data.py           # tables ClickHouse + chargement (CSV dans data/, non versionnés)
+cp .env.example .env     # then fill in the keys (Mistral, ClickHouse, Langfuse)
+python scripts/check_connections.py   # checks the three services
+python scripts/load_data.py           # ClickHouse tables + loading (CSVs in data/, not versioned)
 python scripts/run_backtest.py mistralai/Timestral-123M
-docker compose up -d --build          # page : http://localhost:8080/loadguard.html
+docker compose up -d --build          # page: http://localhost:8080/loadguard.html
 cd backend && python -m pytest tests  # 56 tests
 ```
 
-Si le port 8443 de ClickHouse est bloqué par votre réseau, mettre `CLICKHOUSE_PORT=443`.
-Le contrat d'API pour le front est dans [CONTRACT.md](CONTRACT.md).
+If ClickHouse port 8443 is blocked by your network, set `CLICKHOUSE_PORT=443`.
+The API contract for the frontend is in [CONTRACT.md](CONTRACT.md).
 
-## Fait pendant l'event (5 décembre 2026)
+## Built during the event (December 5, 2026)
 
-**Existait déjà dans le dépôt** (équipe, avant cette branche) : squelette Docker Compose, backend FastAPI minimal avec LangChain + Mistral, client ClickHouse, branchement Langfuse, front statique nginx, déploiement homelab.
+**Already in the repository** (team, before this branch): Docker Compose skeleton, minimal FastAPI backend with LangChain + Mistral, ClickHouse client, Langfuse wiring, static nginx frontend, homelab deployment.
 
-**Construit pendant l'event pour Load Guard :**
-- schéma ClickHouse et chargeur de données (`sql/`, `scripts/load_data.py`) ;
-- règles de risque, garde-fou, plan de secours, contrôles du critique, séries par joueur, calcul du backtest (`backend/app/`, 56 tests écrits avant le code) ;
-- agents et pipeline (`pipeline.py`), appels Timestral, calculs SQL, stockage des plans et du journal d'actions dans ClickHouse, API d'approbation ;
-- backtest sur 2025/26 (`scripts/run_backtest.py`) et page de résultats (`frontend/html/loadguard.html`).
+**Built during the event for Load Guard:**
+- ClickHouse schema and data loader (`sql/`, `scripts/load_data.py`);
+- risk rules, guardrail, fallback plan, critic checks, per-player series, backtest computation (`backend/app/`, 56 tests written before the code);
+- agents and pipeline (`pipeline.py`), Timestral calls, SQL computations, storage of plans and the action log in ClickHouse, approval API;
+- backtest on 2025/26 (`scripts/run_backtest.py`) and results page (`frontend/html/loadguard.html`).
 
-Ce code a été écrit avec l'assistance de Claude Code (un assistant d'IA) ; les choix de conception ont été discutés et validés avec l'équipe.
-Les jeux de données, Timestral, Mistral Large 4, ClickHouse et Langfuse viennent d'ailleurs.
+This code was written with the help of Claude Code (an AI assistant); design choices were discussed and approved with the team.
+The datasets, Timestral, Mistral Large 4, ClickHouse and Langfuse come from elsewhere.
 
-## Limites connues
+## Known limitations
 
-- « Maintenant » est **simulé** : les données s'arrêtent en juin 2026, donc la démo traite le 24 mai 2026 (Fulham-Newcastle) comme le jour avant le match.
-- Les blessures viennent d'un fichier Transfermarkt séparé ; une blessure sans date de fin est comptée comme encore en cours.
-- Le critique « code » signale des cas, il ne remplace pas un staff médical.
-- Le build Docker du backend (torch CPU + Timestral) n'a pas pu être testé sur la machine de développement ; il tourne en local avec Python.
-- Aucune évaluation par un expert football : les seuils (300 min sur 28 jours, 3 matchs sur 10 jours, 60 jours après blessure) sont des valeurs de départ.
+- "Now" is **simulated**: the data stops in June 2026, so the demo treats May 24, 2026 (Fulham vs Newcastle) as the day before the match.
+- Injuries come from a separate Transfermarkt file; an injury with no end date is counted as still ongoing.
+- The "code" critic flags cases; it does not replace a medical staff.
+- The backend Docker build (CPU torch + Timestral) could not be tested on the development machine; it runs locally with Python.
+- No evaluation by a football expert: the thresholds (300 min over 28 days, 3 matches in 10 days, 60 days after injury) are starting values.

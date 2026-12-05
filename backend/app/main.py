@@ -7,12 +7,15 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from . import db, observability
-from .agent import chain
+from .agent import get_chain
+from .replay_api import router as replay_router
 from .plan_store import ClickHousePlanStore, InMemoryStore
 from .plans_api import create_router
+
 
 @asynccontextmanager
 async def lifespan(_app):
@@ -21,6 +24,11 @@ async def lifespan(_app):
 
 
 app = FastAPI(title="Footstral API", lifespan=lifespan)
+app.include_router(replay_router)
+if frontend_origin := os.getenv("FOOTSTRAL_FRONTEND_ORIGIN"):
+    app.add_middleware(
+        CORSMiddleware, allow_origins=[frontend_origin], allow_methods=["GET", "POST"], allow_headers=["Content-Type"],
+    )
 
 # Plans and human approval live in ClickHouse when it is configured, in memory otherwise.
 plan_store = ClickHousePlanStore(db.get_client()) if os.getenv("CLICKHOUSE_HOST") else InMemoryStore()
@@ -68,7 +76,7 @@ def langfuse_ping():
 def agent_run(req: AgentRequest):
     with observability.agent_run("agent-run", input=req.model_dump(), session_id=req.session_id) as run:
         try:
-            answer = chain.invoke({"question": req.question}, config={"callbacks": run.callbacks})
+            answer = get_chain().invoke({"question": req.question}, config={"callbacks": run.callbacks})
         except Exception as exc:  # noqa: BLE001
             run.set_output({"error": str(exc)})
             observability.flush()

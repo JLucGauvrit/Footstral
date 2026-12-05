@@ -3,160 +3,303 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Load Guard</title>
+  <title>Avant-match · Load Guard</title>
   <link rel="stylesheet" href="loadguard.css">
   <style>
-    main { max-width: 980px; }
-    .row { display: flex; gap: .75rem; flex-wrap: wrap; align-items: center; }
-    input[type=text] { flex: 1; min-width: 220px; padding: .6rem; background: #181b21; color: var(--fg); border: 1px solid #2a2e36; border-radius: 6px; font: inherit; }
-    table { width: 100%; border-collapse: collapse; margin-top: .75rem; font-size: .92rem; }
-    th, td { text-align: left; padding: .45rem .5rem; border-bottom: 1px solid #222; vertical-align: middle; }
-    th { color: var(--muted); font-weight: 500; }
-    .badge { display: inline-block; padding: .1rem .5rem; border-radius: 999px; font-size: .78rem; }
-    .green { background: #1d3a2b; color: var(--ok); } .orange { background: #3d2e12; color: #e5a63a; } .red { background: #3d1a18; color: var(--ko); }
-    .start td:first-child { border-left: 3px solid var(--accent); } .rest { opacity: .55; }
-    .band { position: relative; height: 10px; width: 140px; background: #1d2027; border-radius: 5px; display: inline-block; vertical-align: middle; }
+    :root { --card: #151922; --line: #252a34; --green: #3ec27a; --orange: #e5a63a; --red: #e5534b; }
+    body { padding-bottom: 6rem; }
+    main { max-width: 1180px; padding: 1.5rem 1.25rem 2rem; }
+    a { color: var(--accent); }
+    .topline { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; }
+    .topline h1 { font-size: 1.7rem; }
+    .fixture { color: var(--muted); margin: .15rem 0 0; }
+    .fixture b { color: var(--fg); }
+    button.primary { font-size: 1rem; padding: .75rem 1.4rem; margin: 0; }
+    .hero { margin-top: 1.5rem; padding: 1.6rem; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+    .hero ol { margin: .6rem 0 0; padding-left: 1.2rem; color: var(--muted); line-height: 1.7; }
+    .loading { margin-top: 1.5rem; padding: 1.6rem; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+    .loading .bar { height: 6px; background: #222731; border-radius: 3px; overflow: hidden; margin-top: .8rem; }
+    .loading .bar i { display: block; height: 100%; width: 35%; background: var(--accent); animation: slide 1.4s ease-in-out infinite; }
+    @keyframes slide { 0% { margin-left: -35%; } 100% { margin-left: 100%; } }
+    .grid { display: grid; grid-template-columns: minmax(340px, 480px) 1fr; gap: 1.25rem; margin-top: 1.25rem; align-items: start; }
+    @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 1rem 1.1rem; }
+    .card h2 { font-size: 1.02rem; margin: 0 0 .7rem; display: flex; justify-content: space-between; align-items: baseline; gap: .5rem; }
+    .card h2 small { color: var(--muted); font-weight: 400; font-size: .8rem; }
+    .stack > .card + .card { margin-top: 1rem; }
+
+    /* terrain */
+    .pitch { position: relative; width: 100%; aspect-ratio: 68 / 88; border-radius: 10px; overflow: hidden;
+      background: repeating-linear-gradient(0deg, #1b4d2e 0 11.11%, #1e5733 11.11% 22.22%); border: 2px solid #2d6e44; }
+    .pitch::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 2px solid #ffffff38; }
+    .pitch::after { content: ""; position: absolute; left: 50%; top: 50%; width: 22%; aspect-ratio: 1; border: 2px solid #ffffff38; border-radius: 50%; transform: translate(-50%, -50%); }
+    .box-top, .box-bot { position: absolute; left: 22%; right: 22%; height: 14%; border: 2px solid #ffffff38; }
+    .box-top { top: -2px; border-top: 0; } .box-bot { bottom: -2px; border-bottom: 0; }
+    .tok { position: absolute; transform: translate(-50%, -50%); width: 25%; text-align: center; cursor: pointer; background: none; border: 0; padding: 0; color: var(--fg); font: inherit; margin: 0; }
+    .tok .disc { width: 46px; height: 46px; margin: 0 auto; border-radius: 50%; display: grid; place-items: center; font-weight: 700;
+      background: #0e1218; border: 3px solid var(--green); box-shadow: 0 2px 8px #0008; font-size: .9rem; }
+    .tok.orange .disc { border-color: var(--orange); } .tok.red .disc { border-color: var(--red); }
+    .tok.sel .disc { outline: 3px solid #fff; outline-offset: 2px; }
+    .tok .nm { display: block; margin-top: 3px; font-size: .74rem; font-weight: 600; text-shadow: 0 1px 3px #000; line-height: 1.15; }
+    .tok .fc { display: inline-block; margin-top: 2px; font-size: .68rem; background: #000a; border-radius: 999px; padding: 0 .4rem; color: #cfe9d8; }
+    .legend { display: flex; gap: 1rem; flex-wrap: wrap; margin-top: .7rem; font-size: .8rem; color: var(--muted); }
+    .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: .3rem; vertical-align: -1px; }
+
+    /* listes */
+    .row { display: flex; justify-content: space-between; align-items: center; gap: .75rem; padding: .6rem 0; border-bottom: 1px solid var(--line); }
+    .row:last-child { border-bottom: 0; }
+    .row .who { display: flex; align-items: center; gap: .65rem; min-width: 0; }
+    .row .mini { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-size: .78rem; font-weight: 700; background: #0e1218; border: 2px solid var(--green); }
+    .row .mini.orange { border-color: var(--orange); } .row .mini.red { border-color: var(--red); }
+    .row b { display: block; } .row small { color: var(--muted); display: block; }
+    .row .right { text-align: right; flex: none; font-size: .86rem; }
+    .pos { display: inline-block; font-size: .68rem; font-weight: 700; padding: .05rem .4rem; border-radius: 4px; background: #232936; color: #b9c2d0; margin-left: .35rem; vertical-align: 1px; }
+    .range { color: var(--muted); }
+    .pill { display: inline-block; padding: .1rem .55rem; border-radius: 999px; font-size: .74rem; }
+    .pill.green { background: #1d3a2b; color: var(--green); } .pill.orange { background: #3d2e12; color: var(--orange); } .pill.red { background: #3d1a18; color: var(--red); }
+    .msg { line-height: 1.6; white-space: pre-wrap; }
+    .alert { padding: .55rem .75rem; border-radius: 8px; background: #3d2e1280; border-left: 3px solid var(--orange); margin-top: .5rem; font-size: .9rem; }
+    .okbox { padding: .55rem .75rem; border-radius: 8px; background: #1d3a2b80; border-left: 3px solid var(--green); font-size: .9rem; }
+    .detail { margin-top: .9rem; padding: .8rem; border-radius: 8px; background: #0e1218; min-height: 4.2rem; font-size: .9rem; line-height: 1.5; }
+    .band { position: relative; height: 10px; background: #1d2027; border-radius: 5px; margin: .45rem 0 .2rem; }
     .band i { position: absolute; top: 0; height: 10px; background: #5a3320; border-radius: 5px; }
-    .band b { position: absolute; top: -2px; width: 4px; height: 14px; background: var(--accent); border-radius: 2px; }
-    .box { background: #181b21; border: 1px solid #2a2e36; border-radius: 8px; padding: 1rem 1.25rem; margin-top: .75rem; white-space: pre-wrap; line-height: 1.5; }
+    .band b { position: absolute; top: -3px; width: 4px; height: 16px; background: var(--accent); border-radius: 2px; }
+
+    /* barre de décision */
+    .decision { position: fixed; left: 0; right: 0; bottom: 0; background: #0b0e13ee; backdrop-filter: blur(6px); border-top: 1px solid var(--line); padding: .8rem 1.25rem; z-index: 10; }
+    .decision .in { max-width: 1180px; margin: 0 auto; display: flex; gap: .75rem; align-items: center; flex-wrap: wrap; }
+    .decision .q { flex: 1; min-width: 220px; }
+    .decision .q b { display: block; } .decision .q span { color: var(--muted); font-size: .84rem; }
+    .decision input { padding: .55rem .6rem; background: #181b21; color: var(--fg); border: 1px solid #2a2e36; border-radius: 6px; font: inherit; width: 150px; }
+    .decision button { margin: 0; }
+    button.reject { background: #3a1f1d; color: var(--red); }
+    button.accept { background: var(--green); color: #07140d; font-weight: 700; }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    details.tech { margin-top: 1.25rem; }
+    details.tech summary { cursor: pointer; color: var(--muted); }
+    table { width: 100%; border-collapse: collapse; margin-top: .75rem; font-size: .88rem; }
+    th, td { text-align: left; padding: .4rem .5rem; border-bottom: 1px solid var(--line); }
+    th { color: var(--muted); font-weight: 500; }
     .muted { color: var(--muted); font-size: .85rem; }
-    .warn { color: #e5a63a; }
-    .actions button { margin-right: .5rem; }
-    button.reject { background: #3a1f1d; color: var(--ko); }
-    #err { color: var(--ko); }
+    #err { color: var(--red); margin-top: .8rem; }
   </style>
 </head>
 <body>
 <main>
   <p class="muted"><a href="index.html">&larr; Banc de touche (match en direct)</a></p>
-  <h1>Load Guard</h1>
-  <p class="sub">Qui joue, qui entre à la 60e, qui se repose : prévisions Timestral avec fourchette, plafonds de minutes, validation humaine.</p>
-
-  <section>
-    <h2>Question au staff</h2>
-    <div class="row">
-      <input type="text" id="question" value="Composition pour le prochain match ?">
-      <button id="run">Lancer l'agent</button>
+  <div class="topline">
+    <div>
+      <h1>Avant-match</h1>
+      <p class="fixture">Prochain match : <b>Fulham &ndash; Newcastle</b> · 24 mai 2026 <span class="muted">(situation simulée : on connaît tout ce qui précède ce match)</span></p>
     </div>
-    <p class="muted">Situation simulée : Fulham, tous les matchs avant le <b>24 mai 2026</b> sont connus. Un run prend de 1 à 3 minutes (le premier charge aussi le modèle Timestral).</p>
-    <p id="err"></p>
+    <button id="run" class="primary">Préparer la composition</button>
+  </div>
+  <p id="err"></p>
+
+  <section id="hero" class="hero">
+    <b>Qui démarre, qui entre en cours de match, qui se repose ?</b>
+    <ol>
+      <li>L'agent lit la charge de chaque joueur (minutes sur 28 jours, matchs enchaînés) et ses blessures.</li>
+      <li>Timestral prévoit les buts + passes de chaque attaquant et milieu, avec une fourchette.</li>
+      <li>Il propose un onze en 4-3-3, des remplaçants limités en minutes, et ceux qui se reposent.</li>
+      <li>Des règles vérifient le plan (plafonds de minutes, joueurs blessés au repos). <b>Rien ne se fait sans votre validation.</b></li>
+    </ol>
+  </section>
+
+  <section id="loading" class="loading" hidden>
+    <b>L'agent prépare la composition…</b> <span class="muted" id="elapsed"></span>
+    <div class="bar"><i></i></div>
+    <p class="muted" style="margin:.7rem 0 0">Lecture des données, prévisions Timestral, composition, contrôle des règles, rédaction. Cela prend de 1 à 3 minutes.</p>
   </section>
 
   <section id="result" hidden>
-    <h2>Message pour le coach</h2>
-    <div class="box" id="message"></div>
-    <p class="muted" id="fallback"></p>
+    <div class="grid">
+      <div class="card">
+        <h2>Onze de départ <small>4-3-3 · cliquez sur un joueur</small></h2>
+        <div class="pitch" id="pitch"><div class="box-top"></div><div class="box-bot"></div></div>
+        <div class="legend">
+          <span><i style="background:var(--green)"></i>disponible (90 min)</span>
+          <span><i style="background:var(--orange)"></i>limité (70 min)</span>
+          <span><i style="background:var(--red)"></i>au repos</span>
+          <span>Chiffre : buts+passes /90 attendus</span>
+        </div>
+        <div class="detail" id="detail">Cliquez sur un joueur pour voir pourquoi il est là et sa prévision.</div>
+      </div>
 
-    <h2>Composition proposée</h2>
-    <table>
-      <thead><tr><th>Rôle</th><th>Joueur</th><th>Poste</th><th>Risque</th><th>Minutes</th><th>Valeur attendue buts+passes /90 (q10 – q90)</th><th></th></tr></thead>
-      <tbody id="lineup"></tbody>
-    </table>
-
-    <h2>Le critique signale</h2>
-    <ul id="flags"></ul>
-
-    <h2>Preuves</h2>
-    <div class="box" id="proof"></div>
-
-    <h2>Décision du staff</h2>
-    <div class="row">
-      <input type="text" id="who" placeholder="Votre nom" value="coach">
-      <input type="text" id="comment" placeholder="Commentaire (facultatif)">
+      <div class="stack">
+        <div class="card">
+          <h2>Résumé pour le coach</h2>
+          <div class="msg" id="message"></div>
+          <p class="muted" id="fallback" style="margin:.7rem 0 0"></p>
+        </div>
+        <div class="card">
+          <h2>À vérifier avant de valider</h2>
+          <div id="flags"></div>
+        </div>
+        <div class="card">
+          <h2>Remplaçants <small>entrent en cours de match</small></h2>
+          <div id="subs"></div>
+        </div>
+        <div class="card">
+          <h2>Au repos <small>pas dans le groupe du jour</small></h2>
+          <div id="rest"></div>
+        </div>
+      </div>
     </div>
-    <div class="actions" style="margin-top:.5rem">
-      <button id="approve">Approuver</button>
-      <button id="reject" class="reject">Rejeter</button>
-    </div>
-    <p id="decision" class="muted">État : en attente. Rien n'est exécuté sans approbation (l'exécution est simulée).</p>
-  </section>
 
-  <section>
-    <h2>Backtest sur données jamais vues</h2>
-    <p class="muted">Saison 2025/26, 6 dates d'origine, 3 prochains matchs, attaquants et milieux. Plus l'erreur (MAE) est basse, mieux c'est. Ratio sous 1 = meilleur que « même valeur que le dernier match ». La <b>médiane</b> mesure l'erreur sur un match typique ; la <b>moyenne (valeur attendue)</b> sert à classer les joueurs : plus le Spearman est haut, mieux l'ordre prévu colle à l'ordre réel.</p>
-    <table>
-      <thead><tr><th>Modèle</th><th>Prévision</th><th>MAE</th><th>Dernière valeur</th><th>Moy. 5 derniers</th><th>Ratio</th><th>Couverture q10-q90</th><th>Classement (Spearman)</th><th>Cas</th><th>Joueurs</th></tr></thead>
-      <tbody id="backtest"><tr><td colspan="10" class="muted">Chargement…</td></tr></tbody>
-    </table>
+    <details class="tech">
+      <summary>Détails techniques : preuves, coût, backtest</summary>
+      <div class="card" style="margin-top:.7rem">
+        <div id="proof"></div>
+        <h2 style="margin-top:1.1rem">Backtest sur données jamais vues</h2>
+        <p class="muted">Saison 2025/26, 6 dates d'origine, 3 prochains matchs, attaquants et milieux. Ratio sous 1 = meilleur que « même valeur que le dernier match ». La médiane mesure l'erreur sur un match typique ; la valeur attendue (moyenne) sert à classer les joueurs : plus le Spearman est haut, mieux l'ordre prévu colle à l'ordre réel.</p>
+        <table>
+          <thead><tr><th>Modèle</th><th>Prévision</th><th>MAE</th><th>Dernier match</th><th>Moy. 5</th><th>Ratio</th><th>Couverture</th><th>Spearman</th><th>Cas</th></tr></thead>
+          <tbody id="backtest"><tr><td colspan="9" class="muted">Chargement…</td></tr></tbody>
+        </table>
+      </div>
+    </details>
   </section>
 </main>
+
+<div class="decision" id="decision-bar" hidden>
+  <div class="in">
+    <div class="q"><b>Validez-vous cette composition ?</b><span id="decision-state">En attente de votre décision. Rien n'est exécuté sans validation (l'exécution est simulée).</span></div>
+    <input type="text" id="who" value="coach" aria-label="Votre nom">
+    <input type="text" id="comment" placeholder="Commentaire (facultatif)" style="width:220px">
+    <button class="accept" id="approve">Valider la composition</button>
+    <button class="reject" id="reject">Refuser</button>
+  </div>
+</div>
 
 <script>
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const f2 = (v) => (v == null ? "n/a" : Number(v).toFixed(2));
-  let planId = null;
+  const f1 = (v) => Number(v).toFixed(1);
+  const $ = (id) => document.getElementById(id);
+  let planId = null, lineup = [], timer = null;
 
-  function band(fc) {
-    if (!fc) return "";
-    const max = 2.5, pct = (v) => Math.min(100, Math.max(0, (v / max) * 100));
-    return `<span class="band"><i style="left:${pct(fc.q10)}%;width:${Math.max(1, pct(fc.q90) - pct(fc.q10))}%"></i><b style="left:${pct(fc.point)}%"></b></span>`;
+  const POS = { GK: "Gardien", DEF: "Défenseur", MID: "Milieu", ATT: "Attaquant" };
+  const ROWS = [["ATT", 14], ["MID", 38], ["DEF", 62], ["GK", 85]];   // y en % du terrain, attaque en haut
+
+  // les motifs de risque viennent du backend en anglais : on les affiche en français
+  function why(reason) {
+    let m;
+    if ((m = /^injured (\d+) days? ago/.exec(reason))) return Number(m[1]) === 0 ? "blessure en cours" : `blessé il y a ${m[1]} jours`;
+    if ((m = /^load ([\d.]+) min/.exec(reason))) return `charge de ${Math.round(m[1])} min sur 28 jours`;
+    if ((m = /^(\d+) matches in last 10 days/.exec(reason))) return `${m[1]} matchs en 10 jours`;
+    return reason;
+  }
+  const whyList = (p) => (p.risk_reasons.length ? p.risk_reasons.map(why).join(" · ") : "aucune alerte");
+  const surname = (n) => { const w = n.trim().split(/\s+/); return w.length > 1 && /^(de|van|von|da|dos|le)$/i.test(w[w.length - 2]) ? w.slice(-2).join(" ") : w[w.length - 1]; };
+  const initials = (n) => { const w = n.trim().split(/\s+/); return (w[0][0] + (w.length > 1 ? w[w.length - 1][0] : "")).toUpperCase(); };
+  const fc = (p) => p.forecast ? `${f2(p.forecast.point)} <span class="range">(${f1(p.forecast.q10)} – ${f1(p.forecast.q90)})</span>` : '<span class="range">pas de prévision</span>';
+
+  function renderPitch() {
+    const starters = lineup.filter((p) => p.role === "start");
+    let html = '<div class="box-top"></div><div class="box-bot"></div>';
+    for (const [pos, y] of ROWS) {
+      const row = starters.filter((p) => p.position === pos);
+      row.forEach((p, i) => {
+        const x = ((i + 0.5) / row.length) * 100;
+        html += `<button class="tok ${esc(p.risk)}" style="left:${x}%;top:${y}%" data-id="${esc(p.player_id)}" title="${esc(p.name)}">` +
+          `<span class="disc">${esc(initials(p.name))}</span><span class="nm">${esc(surname(p.name))}</span>` +
+          (p.forecast ? `<span class="fc">${f2(p.forecast.point)}</span>` : "") + `</button>`;
+      });
+    }
+    $("pitch").innerHTML = html;
+    $("pitch").querySelectorAll(".tok").forEach((b) => b.addEventListener("click", () => showDetail(b.dataset.id)));
+  }
+
+  function showDetail(id) {
+    const p = lineup.find((x) => x.player_id === id);
+    if (!p) return;
+    document.querySelectorAll(".tok").forEach((t) => t.classList.toggle("sel", t.dataset.id === id));
+    let band = "";
+    if (p.forecast) {
+      const max = 2.5, pc = (v) => Math.min(100, Math.max(0, (v / max) * 100));
+      band = `<div class="band"><i style="left:${pc(p.forecast.q10)}%;width:${Math.max(1, pc(p.forecast.q90) - pc(p.forecast.q10))}%"></i><b style="left:${pc(p.forecast.point)}%"></b></div>` +
+        `<span class="muted">Valeur attendue ${f2(p.forecast.point)} buts+passes par 90 min · cas courant entre ${f1(p.forecast.q10)} et ${f1(p.forecast.q90)}</span>`;
+    }
+    $("detail").innerHTML = `<b>${esc(p.name)}</b> <span class="pos">${esc(p.position)}</span> <span class="pill ${esc(p.risk)}">${{ green: "disponible", orange: "limité", red: "au repos" }[p.risk]}</span><br>` +
+      `${p.role === "start" ? "Titulaire" : p.role === "sub" ? "Remplaçant" : "Au repos"} · ${p.minutes} min prévues (plafond ${p.minute_cap} min)<br>` +
+      `<span class="muted">Pourquoi : ${esc(whyList(p))}</span>${band}`;
+  }
+
+  function renderLists(r) {
+    const p = r.plan, subs = lineup.filter((x) => x.role === "sub"), rest = lineup.filter((x) => x.role === "rest");
+    $("message").textContent = p.message;
+    $("fallback").textContent = p.used_fallback
+      ? "Le premier plan de l'IA enfreignait une règle (" + p.guardrail_violations.join(" ; ") + "). Plan de secours par règles utilisé."
+      : "Le plan a passé les contrôles : formation 4-3-3, plafonds de minutes, joueurs blessés au repos.";
+    const flags = (p.critic && p.critic.flags) || [];
+    $("flags").innerHTML = (flags.length ? flags.map((x) => `<div class="alert">${esc(x)}</div>`).join("") : '<div class="okbox">Rien de particulier à signaler.</div>') +
+      (p.critic && p.critic.summary ? `<p class="muted" style="margin:.7rem 0 0">${esc(p.critic.summary)}</p>` : "");
+    $("subs").innerHTML = subs.length ? subs.map((s) => `
+      <div class="row"><div class="who"><span class="mini ${esc(s.risk)}">${esc(initials(s.name))}</span>
+        <span><b>${esc(s.name)}<span class="pos">${esc(s.position)}</span></b><small>Entre vers la ${90 - s.minutes}e minute · ${s.minutes} min</small></span></div>
+        <div class="right">${fc(s)}<br><small>${esc(whyList(s))}</small></div></div>`).join("") : '<p class="muted">Aucun remplaçant prévu.</p>';
+    $("rest").innerHTML = rest.length ? rest.map((s) => `
+      <div class="row"><div class="who"><span class="mini ${esc(s.risk)}">${esc(initials(s.name))}</span>
+        <span><b>${esc(s.name)}<span class="pos">${esc(s.position)}</span></b><small>${esc(whyList(s))}</small></span></div>
+        <div class="right">${fc(s)}</div></div>`).join("") : '<p class="muted">Personne au repos.</p>';
+    const s = r.scores, trace = r.trace_url ? `<a href="${esc(r.trace_url)}" target="_blank" rel="noopener">Ouvrir la trace Langfuse de ce run</a>` : "trace indisponible";
+    $("proof").innerHTML = `Prévisions : Timestral (${esc(p.timestral_model)}), stockées dans ClickHouse.<br>` +
+      `Plafonds respectés : <b>${s.caps_respected}</b> · Chiffres fondés (juge LLM) : <b>${f2(s.grounded_numbers)}</b> · ` +
+      `Backtest : erreur de la médiane vs dernier match <b>${f2(s.mae_ratio_vs_last_value)}</b>, qualité du classement (Spearman) <b>${f2(s.ranking_corr)}</b><br>` +
+      `Coût du run : <b>${r.cost_usd} $</b> (${r.llm_calls.length} appels LLM) · Durée : ${r.seconds} s<br>${trace}` +
+      (r.storage_errors && r.storage_errors.length ? `<br><span style="color:var(--orange)">Stockage : ${esc(r.storage_errors.join(" | "))}</span>` : "");
   }
 
   function render(r) {
-    const p = r.plan;
-    document.getElementById("message").textContent = p.message;
-    document.getElementById("fallback").textContent = p.used_fallback
-      ? "Le premier plan de l'IA enfreignait une règle (" + p.guardrail_violations.join(" ; ") + "). Plan de secours par règles utilisé."
-      : "Le plan de l'IA a passé le garde-fou (formation 4-3-3, plafonds de minutes, joueurs rouges au repos).";
-    document.getElementById("lineup").innerHTML = p.lineup.map((l) => {
-      const fc = l.forecast;
-      const num = fc ? `${f2(fc.point)} (${f2(fc.q10)} – ${f2(fc.q90)})` : '<span class="muted">règles seules</span>';
-      const why = l.risk_reasons.length ? `<span class="muted">${esc(l.risk_reasons.join(" ; "))}</span>` : "";
-      return `<tr class="${esc(l.role)}"><td>${{ start: "Titulaire", sub: "Entre (max 30)", rest: "Repos" }[l.role]}</td><td>${esc(l.name)}<br>${why}</td><td>${esc(l.position)}</td>` +
-        `<td><span class="badge ${esc(l.risk)}">${esc(l.risk)}</span></td><td>${l.minutes} / ${l.minute_cap}</td><td>${num}</td><td>${band(fc)}</td></tr>`;
-    }).join("");
-    const flags = (p.critic && p.critic.flags) || [];
-    const summary = p.critic && p.critic.summary ? `<li class="muted">${esc(p.critic.summary)}</li>` : "";
-    document.getElementById("flags").innerHTML = summary + (flags.length ? flags.map((x) => `<li class="warn">${esc(x)}</li>`).join("") : '<li class="muted">Rien à signaler.</li>');
-    const s = r.scores;
-    const trace = r.trace_url ? `<a href="${esc(r.trace_url)}" target="_blank" rel="noopener">Ouvrir la trace Langfuse</a>` : "trace indisponible";
-    document.getElementById("proof").innerHTML =
-      `Prévisions : Timestral (${esc(p.timestral_model)}), stockées dans ClickHouse.<br>` +
-      `Plafonds respectés : <b>${s.caps_respected}</b> · Chiffres fondés (juge LLM) : <b>${f2(s.grounded_numbers)}</b> · ` +
-      `Backtest 2025/26 : erreur de la médiane vs dernière valeur <b>${f2(s.mae_ratio_vs_last_value)}</b> · qualité du classement (Spearman) <b>${f2(s.ranking_corr)}</b><br>` +
-      `Coût du run : <b>${r.cost_usd} $</b> (${r.llm_calls.length} appels LLM) · Durée : ${r.seconds} s<br>${trace}` +
-      (r.storage_errors && r.storage_errors.length ? `<br><span class="warn">Stockage : ${esc(r.storage_errors.join(" | "))}</span>` : "");
-    planId = r.plan_id;
-    document.getElementById("decision").textContent = "État : en attente. Rien n'est exécuté sans approbation (l'exécution est simulée).";
-    document.getElementById("result").hidden = false;
+    lineup = r.plan.lineup; planId = r.plan_id;
+    renderPitch(); renderLists(r);
+    const first = lineup.find((p) => p.role === "start" && p.forecast) || lineup.find((p) => p.role === "start");
+    if (first) showDetail(first.player_id);
+    $("decision-state").textContent = "En attente de votre décision. Rien n'est exécuté sans validation (l'exécution est simulée).";
+    $("approve").disabled = false; $("reject").disabled = false;
+    $("hero").hidden = true; $("result").hidden = false; $("decision-bar").hidden = false;
   }
 
-  document.getElementById("run").addEventListener("click", async (e) => {
-    const btn = e.target, err = document.getElementById("err");
-    btn.disabled = true; btn.textContent = "L'agent travaille…"; err.textContent = "";
+  $("run").addEventListener("click", async () => {
+    const btn = $("run"), t0 = Date.now();
+    btn.disabled = true; btn.textContent = "L'agent travaille…"; $("err").textContent = "";
+    $("hero").hidden = true; $("result").hidden = true; $("decision-bar").hidden = true; $("loading").hidden = false;
+    timer = setInterval(() => { $("elapsed").textContent = `${Math.round((Date.now() - t0) / 1000)} s`; }, 1000);
     try {
-      const resp = await fetch("/api/loadguard/run", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question: document.getElementById("question").value }) });
+      const resp = await fetch("/api/loadguard/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}) });
       const raw = await resp.text();
       let data;
       try { data = JSON.parse(raw); } catch { throw new Error("réponse du serveur illisible (" + resp.status + ") : " + raw.slice(0, 120)); }
       if (!resp.ok) throw new Error(data.detail || resp.status);
       render(data);
-    } catch (x) { err.textContent = "Échec : " + x.message; }
-    btn.disabled = false; btn.textContent = "Lancer l'agent";
+    } catch (x) { $("err").textContent = "Échec : " + x.message + ". Vous pouvez relancer."; $("hero").hidden = false; }
+    clearInterval(timer); $("loading").hidden = true; btn.disabled = false; btn.textContent = "Relancer l'analyse";
   });
 
   async function decide(action) {
     if (!planId) return;
+    $("approve").disabled = true; $("reject").disabled = true;
     const resp = await fetch(`/api/plans/${planId}/${action}`, { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ decided_by: document.getElementById("who").value || "staff", comment: document.getElementById("comment").value }) });
-    const data = await resp.json();
-    document.getElementById("decision").textContent = resp.ok
-      ? (data.state === "approved" ? "Approuvé. Exécution simulée enregistrée dans action_log." : "Rejeté. Rien n'est exécuté. Décision enregistrée dans action_log.")
+      body: JSON.stringify({ decided_by: $("who").value || "staff", comment: $("comment").value }) });
+    const data = await resp.json().catch(() => ({}));
+    $("decision-state").textContent = resp.ok
+      ? (data.state === "approved" ? "Composition validée. L'exécution simulée est enregistrée dans le journal d'actions (ClickHouse)." : "Composition refusée. Rien n'est exécuté. La décision est enregistrée.")
       : "Refusé : " + (data.detail || resp.status);
   }
-  document.getElementById("approve").addEventListener("click", () => decide("approve"));
-  document.getElementById("reject").addEventListener("click", () => decide("reject"));
+  $("approve").addEventListener("click", () => decide("approve"));
+  $("reject").addEventListener("click", () => decide("reject"));
 
   (async () => {
-    const body = document.getElementById("backtest");
+    const body = $("backtest");
     try {
       const rows = await (await fetch("/api/backtest")).json();
+      const label = { median: "médiane", mean_of_quantiles: "valeur attendue" };
       body.innerHTML = rows.length ? rows.map((b) =>
-        `<tr><td>${esc(b.model)}</td><td>${esc(b.point_forecast)}</td><td>${f2(b.mae)}</td><td>${f2(b.mae_last_value)}</td><td>${f2(b.mae_mean_last_5)}</td>` +
-        `<td><b>${f2(b.ratio_vs_last)}</b></td><td>${f2(b.coverage_q10_q90)}</td><td><b>${f2(b.spearman)}</b></td><td>${b.n_cases}</td><td>${b.n_players}</td></tr>`).join("")
-        : '<tr><td colspan="10" class="muted">Pas encore de backtest.</td></tr>';
-    } catch { body.innerHTML = '<tr><td colspan="10" class="muted">Backtest indisponible.</td></tr>'; }
+        `<tr><td>${esc(b.model)}</td><td>${esc(label[b.point_forecast] || b.point_forecast)}</td><td>${f2(b.mae)}</td><td>${f2(b.mae_last_value)}</td><td>${f2(b.mae_mean_last_5)}</td>` +
+        `<td><b>${f2(b.ratio_vs_last)}</b></td><td>${f2(b.coverage_q10_q90)}</td><td><b>${f2(b.spearman)}</b></td><td>${b.n_cases}</td></tr>`).join("")
+        : '<tr><td colspan="9" class="muted">Pas encore de backtest.</td></tr>';
+    } catch { body.innerHTML = '<tr><td colspan="9" class="muted">Backtest indisponible.</td></tr>'; }
   })();
 </script>
 </body>

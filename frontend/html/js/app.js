@@ -2,9 +2,13 @@ import * as M from "./mock.js";
 import { seriesChart, sparkline, bindChartHover } from "./charts.js";
 import { pitchSVG, lineupSVG } from "./pitch.js";
 import { avatar } from "./avatar.js";
-import { sendFeedback, checkServices, LIVE_API, runLoadGuard, getLatestLoadGuard, getPlan, decidePlan, getBacktest } from "./api.js";
+import {
+  sendFeedback, checkServices, fetchDistanceForecast, setTimestralCheckpoint, timestralCheckpoint, LIVE_API,
+  runLoadGuard, getLatestLoadGuard, getPlan, decidePlan, getBacktest,
+} from "./api.js";
 import * as LG from "./loadguard.js";
 import { loadMatch, realMatch } from "./match.js";
+import { mountSoccerMonCardio } from "./cardio.js";
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -198,7 +202,16 @@ function mountMatch() {
   $("#view").innerHTML = `
     <div class="match-grid">
       <section class="panel pitch-panel">
-        <header class="panel-head"><h2>Terrain · 4-3-3</h2><span id="match-meta" class="meta"></span></header>
+        <header class="panel-head">
+          <h2>Terrain · 4-3-3</h2><span id="match-meta" class="meta"></span>
+          <label class="meta timestral-model">Modèle Timestral
+            <select id="timestral-checkpoint">
+              <option value="28M">28M</option>
+              <option value="123M">123M</option>
+              <option value="209M">209M</option>
+            </select>
+          </label>
+        </header>
         <div id="pitch" class="pitch-box"></div>
         <p class="legend">
           <span><i class="sw ok"></i>Correcte</span>
@@ -216,6 +229,9 @@ function mountMatch() {
         </section>
       </div>
     </div>`;
+  const checkpoint = $("#timestral-checkpoint");
+  checkpoint.value = timestralCheckpoint;
+  checkpoint.addEventListener("change", () => setTimestralCheckpoint(checkpoint.value));
   const pitch = $("#pitch");
   const nearest = (e) => {
     const svg = pitch.querySelector("svg");
@@ -356,13 +372,15 @@ function mountPlayer(n, raw = String(n)) {
       </header>
       <div class="player-grid">
         <section class="panel live">
-          <header class="panel-head"><h2>Pendant le match</h2>
+          <header class="panel-head"><h2 id="live-title">Pendant le match</h2>
             <div class="tabs" role="tablist" aria-label="Indicateur affiché">
               <button role="tab" data-tab="reserve" aria-selected="${state.liveTab === "reserve"}">Réserve</button>
-              <button role="tab" data-tab="hr" aria-selected="${state.liveTab === "hr"}">Cardio</button>
+              <button role="tab" data-tab="hr" aria-selected="${state.liveTab === "hr"}">Cardio SoccerMon</button>
+              <button role="tab" data-tab="distance" aria-selected="${state.liveTab === "distance"}">Distance</button>
             </div></header>
           <div id="live-chart" class="chart-box"></div>
           <p id="live-caption" class="caption"></p>
+          <div id="live-cardio" hidden></div>
         </section>
         <aside class="side" id="player-side"></aside>
         <section class="panel morning">
@@ -376,7 +394,76 @@ function mountPlayer(n, raw = String(n)) {
         </section>
       </div>
     </div>`;
-  bindChartHover($("#morning-chart"), formeOpts);
+}
+
+// Prévision Timestral de distance (backend) : une requête à la fois, seule la dernière demandée compte.
+const dist = { want: null, key: null, data: null, error: null, busy: false };
+
+function requestDistance(slot, asOfS) {
+  const checkpoint = timestralCheckpoint;
+  const key = `${slot}:${asOfS}:${checkpoint}`;
+  dist.want = { slot, asOfS, checkpoint, key };
+  pumpDistance();
+  return key;
+}
+
+async function pumpDistance() {
+  if (dist.busy || !dist.want || dist.want.key === dist.key) return;
+  const { slot, asOfS, checkpoint, key } = dist.want;
+  dist.busy = true;
+  try {
+    dist.data = await fetchDistanceForecast(slot, asOfS, checkpoint);
+    dist.error = null;
+  } catch (err) {
+    dist.data = null;
+    dist.error = err.message || "backend injoignable";
+  }
+  dist.key = key;
+  dist.busy = false;
+  if (state.route.view === "player" && state.liveTab === "distance") updatePlayer(state.route.n);
+  pumpDistance();
+}
+
+function renderDistance(n, st, end, sub) {
+  const empty = (msg) => {
+    setHTML($("#live-chart"), `<p class="empty">${msg}</p>`);
+    $("#live-caption").textContent = "";
+  };
+  if (!st) return empty(`Sortie à la ${sub.minute}e : pas de prévision hors du terrain.`);
+  if (!realMatch()) return empty("Suivi Metrica non chargé : pas de distance réelle à prévoir.");
+
+  const slot = M.metricaSlot(st);
+  const asOfS = end * 60;
+  const fresh = dist.key === requestDistance(slot, asOfS);
+  const d = dist.data?.slot === slot && dist.data?.checkpoint === timestralCheckpoint ? dist.data : null;
+  if (!d) return empty(fresh && dist.error ? `Prévision indisponible : ${esc(dist.error)}` : "Prévision Timestral en cours…");
+
+  const toMin = (s) => s / 60;
+  const series = d.series.distance_m;
+  const history = series.history.filter((h) => h.y != null).map((h) => ({ x: toMin(h.end_s), y: h.y }));
+  const lastObs = history[history.length - 1];
+  const forecast = [
+    { x: lastObs.x, q10: lastObs.y, q50: lastObs.y, q90: lastObs.y },
+    ...series.forecast.map((f) => ({ x: toMin(f.end_s), q10: f.q10, q50: f.q50, q90: f.q90 })),
+  ];
+  const now = toMin(d.as_of_s);
+  const xMin = Math.floor(toMin(series.history[0].end_s - d.step_s));
+  const xMax = Math.ceil(toMin(d.as_of_s + d.horizon_s));
+  const top = Math.max(50, ...history.map((h) => h.y), ...forecast.map((f) => f.q90));
+  const yMax = Math.ceil(top / 25) * 25;
+  const xTicks = [];
+  for (let t = now - 10; t <= xMax; t += 2) if (t >= xMin) xTicks.push(t);
+
+  setHTML($("#live-chart"), seriesChart({
+    width: 640, height: 250, xMin, xMax, yMin: 0, yMax,
+    history, forecast, nowX: now,
+    yTicks: [0, yMax / 4, yMax / 2, (3 * yMax) / 4, yMax].map(Math.round),
+    xTicks, xFmt: (x) => `${x}'`,
+    label: `Distance par tranche de 30 s de la n°${n} et prévision Timestral`,
+  }));
+  $("#live-caption").innerHTML = `Distance sur les 30 dernières secondes : <b>${Math.round(lastObs.y)} m</b>. `
+    + `Zone ombrée : prévision Timestral-${esc(d.checkpoint)} (q10–q90) sur ${d.horizon_s / 60} min, `
+    + `calculée en ${Math.round(d.latency_ms)} ms.${fresh ? "" : " Mise à jour…"}`;
 }
 
 function updatePlayer(n) {
@@ -393,39 +480,46 @@ function updatePlayer(n) {
 
     const entered = st ? st.entered : (sub && sub.out === n ? 0 : null);
     const end = st ? snap.minute : (sub && sub.out === n ? Math.min(sub.minute, snap.minute) : null);
-    if (entered === null || end === null) {
+    const showCardio = state.liveTab === "hr";
+    const cardio = $("#live-cardio");
+    $("#live-title").textContent = showCardio ? "Replay capteur" : "Pendant le match";
+    $("#live-chart").hidden = showCardio;
+    $("#live-caption").hidden = showCardio;
+    cardio.hidden = !showCardio;
+    if (showCardio) {
+      if (!cardio.querySelector("form")) mountSoccerMonCardio(cardio);
+    } else if (entered === null || end === null) {
       setHTML($("#live-chart"), `<p class="empty">Pas encore entrée en jeu.</p>`);
       $("#live-caption").textContent = "";
+    } else if (state.liveTab === "distance") {
+      renderDistance(n, st, end, sub);
     } else {
-      const isHR = state.liveTab === "hr";
-      const fn = isHR ? M.hrAt : M.reserveAt;
       const hist = [];
-      for (let m = entered; m <= end; m++) hist.push({ x: m, y: fn(p, m - entered) });
-      const fc = st ? M.forecastFrom(hist.map((h) => h.y), M.HORIZON, isHR ? { spread: 0.5, base: 1, maxSlope: 2 } : undefined)
+      for (let m = entered; m <= end; m++) hist.push({ x: m, y: M.reserveAt(p, m - entered) });
+      const fc = st ? M.forecastFrom(hist.map((h) => h.y), M.HORIZON)
         .points.map((q) => ({ x: end + q.h, q10: q.q10, q50: q.q50, q90: q.q90 })) : [];
       let crossing = null;
-      if (st && !isHR && st.eta.mid) {
+      if (st && st.eta.mid) {
         const q = fc.find((f) => f.x === end + st.eta.mid);
         if (q) crossing = { x: q.x, y: M.THRESHOLD, label: `~${st.eta.mid} min` };
       }
       const liveOpts = {
         width: 640, height: 250, xMin: 0, xMax: Math.max(M.MATCH_MINUTES, end + M.HORIZON),
-        yMin: isHR ? 130 : 0, yMax: isHR ? 200 : 100,
+        yMin: 0, yMax: 100,
         history: hist, forecast: fc, nowX: st ? end : null,
-        threshold: isHR ? null : M.THRESHOLD, thresholdLabel: `Seuil ${M.THRESHOLD} %`,
+        threshold: M.THRESHOLD, thresholdLabel: `Seuil ${M.THRESHOLD} %`,
         crossing,
-        yTicks: isHR ? [140, 160, 180, 200] : [0, 25, 50, 75, 100],
+        yTicks: [0, 25, 50, 75, 100],
         xTicks: [0, 15, 30, 45, 60, 75, 90, 105],
         xFmt: (x) => `${x}'`,
-        unit: isHR ? " bpm" : " %",
-        label: isHR ? `Fréquence cardiaque de la n°${n} et prévision` : `Réserve de la n°${n} et prévision Timestral`,
+        unit: " %",
+        label: `Réserve de la n°${n} et prévision simulée`,
       };
       const liveBox = $("#live-chart");
       setHTML(liveBox, seriesChart(liveOpts));
       bindChartHover(liveBox, liveOpts);
       if (!st) $("#live-caption").textContent = `Sortie à la ${sub.minute}e.`;
-      else if (isHR) $("#live-caption").innerHTML = `Cardio actuel <b>${Math.round(st.hr)} bpm</b>. La zone ombrée est la fourchette prévue (q10–q90).`;
-      else $("#live-caption").innerHTML = `Réserve <b>${pct(st.reserve)}</b> de son intensité habituelle. ${M.etaPhrase(st.eta, { html: true })}. Zone ombrée : fourchette prévue par Timestral (q10–q90).`;
+      else $("#live-caption").innerHTML = `Réserve <b>${pct(st.reserve)}</b> de son intensité habituelle. ${M.etaPhrase(st.eta, { html: true })}. Zone ombrée : fourchette simulée (q10–q90).`;
     }
 
     const recos = snap.recos.filter((r) => r.out.n === n);
@@ -456,8 +550,15 @@ function mountSquad() {
           <tbody id="squad-body"></tbody>
         </table></div>
       </section>
-      <aside id="squad-stats" class="squad-side" aria-label="Statistiques collectives"></aside>
+      <div class="squad-side">
+        <section class="panel" aria-labelledby="squad-cardio-title">
+          <header class="panel-head"><h2 id="squad-cardio-title">BPM prévus à 5 minutes</h2></header>
+          <div id="squad-cardio"></div>
+        </section>
+        <aside id="squad-stats" class="squad-side" aria-label="Statistiques collectives"></aside>
+      </div>
     </div>`;
+  mountSoccerMonCardio($("#squad-cardio"));
 }
 
 function squadStatsHTML() {

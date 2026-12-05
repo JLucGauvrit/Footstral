@@ -7,8 +7,11 @@
 __pycache__/
 *.pyc
 .venv/
+/.tmp/codex/
+
+.DS_Store
 __pycache__/
 .pytest_cache/
 *.pdf
-data/
-weights/
+/data/
+/weights/

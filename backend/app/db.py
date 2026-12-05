@@ -21,8 +21,7 @@ def get_client() -> Client:
         password=os.getenv("CLICKHOUSE_PASSWORD", ""),
         database=os.getenv("CLICKHOUSE_DATABASE", "default"),
         secure=os.getenv("CLICKHOUSE_SECURE", "true").lower() == "true",
-        # Client partagé par les requêtes HTTP simultanées : sans session, ClickHouse accepte
-        # des requêtes concurrentes (avec session, la 2e échoue pendant qu'un run d'agent tourne).
+        # Concurrent requests share this client and use no session state.
         autogenerate_session_id=False,
     )
 
