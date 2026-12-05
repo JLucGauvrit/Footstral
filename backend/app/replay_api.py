@@ -5,7 +5,9 @@ import os
 from datetime import datetime, timedelta
 from pathlib import Path
 from threading import Lock
+from typing import Literal
 
+from clickhouse_connect.driver.exceptions import ClickHouseError
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field
 
@@ -16,24 +18,26 @@ database_lock = Lock()
 repository = Path(__file__).resolve().parents[2]
 STEP_S = 30
 HORIZON_S = 300
-CHECKPOINT = "28M"
+Checkpoint = Literal["28M", "123M", "209M"]
 
 
 class ForecastRequest(BaseModel):
     sensor_as_of: datetime
     player_id: str | None = None
+    checkpoint: Checkpoint = "28M"
 
 
-class MetricaForecastRequest(BaseModel):
+class MetricaHistoryRequest(BaseModel):
     slot: int = Field(ge=0)
     as_of_s: int = Field(ge=0)
 
 
+class MetricaForecastRequest(MetricaHistoryRequest):
+    checkpoint: Checkpoint = "28M"
+
+
 @router.post("/forecast")
 def replay_forecast(request: ForecastRequest, response: Response):
-    sensor_file = os.getenv("FOOTSTRAL_SENSOR_FILE")
-    if not sensor_file:
-        raise HTTPException(503, "FOOTSTRAL_SENSOR_FILE doit pointer vers le parquet SoccerMon.")
     try:
         from chdb.session import Session
 
@@ -48,22 +52,25 @@ def replay_forecast(request: ForecastRequest, response: Response):
     player_id = PLAYER if request.player_id is None else request.player_id
     subjective_setting = os.getenv("FOOTSTRAL_SUBJECTIVE_ZIP")
     subjective = Path(subjective_setting) if subjective_setting else None
-    raw = Path(sensor_file)
     database = Path(os.getenv("FOOTSTRAL_REPLAY_DB", repository / ".tmp/codex/replay-api/clickhouse"))
     try:
-        _, known, evidence = prepare_replay(raw, player_id, cutoff, STEP_S, HORIZON_S, subjective)
+        _, known, evidence = prepare_replay(player_id, cutoff, STEP_S, HORIZON_S, subjective)
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
+    except (ClickHouseError, RuntimeError) as error:
+        logger.exception("Lecture de la table SoccerMon impossible")
+        raise HTTPException(503, "Données SoccerMon indisponibles. Vérifier ClickHouse et la table soccermon_samples.") from error
     except OSError as error:
         logger.exception("Lecture des données SoccerMon impossible")
         raise HTTPException(503, "Données SoccerMon indisponibles.") from error
 
     history = list(known.values())
     steps = HORIZON_S // STEP_S
+    checkpoint = request.checkpoint
     try:
         database.parent.mkdir(parents=True, exist_ok=True)
         with database_lock, Session(str(database)) as connection:
-            run_id, (quantiles, latency), advice = issue_decision(connection, evidence, history, steps, CHECKPOINT)
+            run_id, (quantiles, latency), advice = issue_decision(connection, evidence, history, steps, checkpoint)
     except Exception as error:
         logger.exception("Émission de la prévision SoccerMon impossible")
         raise HTTPException(503, "Prévision indisponible. Vérifier le checkpoint Timestral et le stockage ClickHouse.") from error
@@ -85,7 +92,7 @@ def replay_forecast(request: ForecastRequest, response: Response):
     }
     return {
         "run_id": run_id, "player_id": player_id, "sensor_as_of": cutoff,
-        "checkpoint": CHECKPOINT, "checkpoint_revision": CHECKPOINTS[CHECKPOINT], "latency_ms": latency,
+        "checkpoint": checkpoint, "checkpoint_revision": CHECKPOINTS[checkpoint], "latency_ms": latency,
         "step_s": STEP_S, "horizon_s": HORIZON_S, "window": evidence["window"],
         "series": series, "coach_advice": advice,
         "outcomes": {
@@ -128,7 +135,7 @@ def metrica_match():
 
 
 @router.post("/metrica/history")
-def metrica_history(request: MetricaForecastRequest):
+def metrica_history(request: MetricaHistoryRequest):
     """Distance observée par tranche jusqu'à `as_of_s`, sans prévision.
 
     Sert de vérité terrain au backtest : l'historique à `t + horizon` contient
@@ -169,9 +176,10 @@ def metrica_forecast(request: MetricaForecastRequest, response: Response):
         raise HTTPException(422, str(error)) from error
 
     steps = HORIZON_S // STEP_S
+    checkpoint = request.checkpoint
     try:
         with database_lock, Session() as connection:
-            quantiles, latency = forecast_targets(connection, CHECKPOINT, {"distance_m": [row["y"] for row in history]}, steps)
+            quantiles, latency = forecast_targets(connection, checkpoint, {"distance_m": [row["y"] for row in history]}, steps)
     except Exception as error:
         logger.exception("Prévision Metrica indisponible")
         raise HTTPException(503, "Prévision Metrica indisponible. Vérifier le checkpoint Timestral.") from error
@@ -186,7 +194,7 @@ def metrica_forecast(request: MetricaForecastRequest, response: Response):
         "source": metadata["source"], "slot": request.slot, "position": metadata["slots"][request.slot],
         "player_id": None if stint_start else metadata["slotPlayers"][request.slot],
         "as_of_s": request.as_of_s, "stint_start_s": stint_start, "context_start_s": context_start,
-        "checkpoint": CHECKPOINT, "checkpoint_revision": CHECKPOINTS[CHECKPOINT], "latency_ms": latency,
+        "checkpoint": checkpoint, "checkpoint_revision": CHECKPOINTS[checkpoint], "latency_ms": latency,
         "step_s": STEP_S, "horizon_s": HORIZON_S,
         "series": {"distance_m": {"history": history[-10:], "forecast": forecast}},
     }

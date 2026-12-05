@@ -6,14 +6,28 @@ const params = new URLSearchParams(location.search);
 export const LIVE_API = params.has("api");
 const API_BASE = location.hostname === "localhost" && location.port === "8080" ? "http://127.0.0.1:8000" : "";
 
-export async function forecastSoccerMon(sensorAsOf, signal) {
-  const response = await fetch(API_BASE + "/api/replay/forecast", {
+export let timestralCheckpoint = "28M";
+
+export function setTimestralCheckpoint(checkpoint) {
+  timestralCheckpoint = checkpoint;
+}
+
+async function postReplay(path, body, signal) {
+  const options = {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ sensor_as_of: sensorAsOf }),
+    body: JSON.stringify(body),
     cache: "no-store",
     signal,
-  });
+  };
+  const response = await fetch(path, options);
+  // Le serveur statique Python renvoie 501 quand il ne peut pas relayer le POST.
+  if (API_BASE && response.status === 501) return fetch(API_BASE + path, options);
+  return response;
+}
+
+export async function forecastSoccerMon(sensorAsOf, signal) {
+  const response = await postReplay("/api/replay/forecast", { sensor_as_of: sensorAsOf, checkpoint: timestralCheckpoint }, signal);
   const result = await response.json();
   if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : `API ${response.status}`);
   return result;
@@ -53,13 +67,8 @@ export async function sendLineupFeedback(proposal, decision) {
  * Prévision Timestral de la distance (m par tranche de 30 s) pour un poste du match Metrica,
  * à partir du suivi observé jusqu'à `asOfS` secondes de jeu. Lève une erreur avec le message du backend.
  */
-export async function fetchDistanceForecast(slot, asOfS) {
-  const r = await fetch("/api/replay/metrica/forecast", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ slot, as_of_s: asOfS }),
-    cache: "no-store",
-  });
+export async function fetchDistanceForecast(slot, asOfS, checkpoint = timestralCheckpoint) {
+  const r = await postReplay("/api/replay/metrica/forecast", { slot, as_of_s: asOfS, checkpoint });
   const body = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(typeof body.detail === "string" ? body.detail : `Erreur ${r.status}`);
   return body;

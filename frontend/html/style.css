@@ -622,6 +622,9 @@ main {
   min-height: 0;
 }
 
+.timestral-model { white-space: nowrap; }
+.timestral-model select { margin-left: 4px; padding: 4px; color: var(--text); background: var(--panel-2); border: 1px solid var(--line); color-scheme: dark; }
+
 .pitch-box {
   flex: 1;
   min-height: 0;

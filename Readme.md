@@ -4,7 +4,7 @@
 
 Footstral was built for the *Ahead of Time* hackathon (Mistral × ClickHouse, Paris, December 5, 2026). It combines three steps:
 
-- **Forecast** with **Timestral-28M**, a time-series foundation model. It predicts a player's heart rate and running distance over the next five minutes, with calibrated uncertainty bands (q10 / q50 / q90).
+- **Forecast** with **Timestral**, a time-series foundation model. It predicts a player's heart rate and running distance over the next five minutes, with uncertainty bands (q10 / q50 / q90).
 - **Prescribe** with **Mistral Large**, an agent that reads the evidence and the forecast through tool calls and returns one structured recommendation: *continue*, *check in with the player*, or *prepare a substitute*.
 - **Store and trace** everything. Observations, forecasts and decisions live in **ClickHouse**, and every agent run is traced end to end in **Langfuse**.
 
@@ -17,6 +17,7 @@ Footstral was built for the *Ahead of Time* hackathon (Mistral × ClickHouse, Pa
 - [Quick start (Docker)](#quick-start-docker)
 - [Running the forecasting API locally](#running-the-forecasting-api-locally)
 - [API reference](#api-reference)
+- [Prior-match index from IDSSE](#prior-match-index-from-idsse)
 - [Agent benchmark](#agent-benchmark)
 - [Observability with Langfuse](#observability-with-langfuse)
 - [Deployment](#deployment)
@@ -29,7 +30,7 @@ Footstral was built for the *Ahead of Time* hackathon (Mistral × ClickHouse, Pa
 1. **Ingest.** Raw sensor or tracking data is resampled into 30-second windows: heart rate in bpm, distance covered in metres. Two sources are supported:
    - **SoccerMon**: wearable data from an elite women's team, using the July 11, 2020 session.
    - **Metrica Sports**: open match tracking data, replayed in the browser on a live pitch view.
-2. **Forecast.** At any cutoff, Timestral-28M uses only the observations available up to that point and forecasts the next ten windows. Model weights come from a pinned checkpoint and are loaded on the first request.
+2. **Forecast.** At any cutoff, Timestral uses the observations available up to that point to forecast the next ten windows. Choose 28M, 123M or 209M in Direct for the next cardio and distance forecasts. The backend loads the selected pinned checkpoint on demand.
 3. **Decide.** The Mistral agent calls its tools to read the evidence and request the forecast. It then returns a structured verdict (`action`, `signal`, `forecast`, `uncertainty`), which is validated against a strict schema. If no Mistral key is configured, a deterministic local rule produces the advice, so the pipeline always answers.
 4. **Persist and trace.** Each run gets a `run_id`. Its inputs, forecast and advice are written to ClickHouse, and the full LLM interaction is recorded as a Langfuse trace.
 
@@ -39,7 +40,7 @@ Footstral was built for the *Ahead of Time* hackathon (Mistral × ClickHouse, Pa
 browser ──► frontend (nginx:alpine, :8080)
               ├── /        static HTML / CSS / JS (frontend/html)
               └── /api/*   ──► backend (FastAPI + LangChain, internal :8000)
-                                 ├── Timestral-28M      (time-series forecasting)
+                                 ├── Timestral          (time-series forecasting)
                                  ├── Mistral API        (langchain-mistralai)
                                  ├── ClickHouse         (Cloud over HTTPS :8443, or embedded locally)
                                  └── Langfuse           (LangChain callback, one trace per run)
@@ -59,7 +60,7 @@ browser ──► frontend (nginx:alpine, :8080)
 | `main.py` | FastAPI app, routes and CORS |
 | `replay_data.py` | Loads SoccerMon sensor data and resamples it into 30-second windows |
 | `metrica.py` | Reads the Metrica match files shared with the frontend and tracks each position across substitutions |
-| `replay_forecast.py` | Timestral-28M inference and quantile forecasts |
+| `replay_forecast.py` | Timestral inference and quantile forecasts |
 | `replay_coach.py` | Mistral tool-calling agent, local fallback rule, ClickHouse persistence and Langfuse tracing |
 | `replay_api.py` | Replay forecast endpoints |
 | `agent.py` | General-purpose LangChain agent behind `/api/agent/run` |
@@ -83,20 +84,19 @@ docker compose up -d --build
 
 ## Running the forecasting API locally
 
-Forecasting runs without any external service. Mistral and Langfuse keys are optional. When they are set, Mistral Large writes the coaching advice and Langfuse traces it. Locally, data is stored in an **embedded ClickHouse** instance under `.tmp/codex/replay-api/clickhouse`.
+SoccerMon reads raw measurements from `soccermon_samples` in the configured ClickHouse database, both locally and in production. The table stores `session_date`, `player_name`, `time`, `heart_rate` and `speed`. Import the raw session with its sensor times and repeated readings intact. The replay stores its forecasts and decisions in an **embedded ClickHouse** instance under `.tmp/codex/replay-api/clickhouse` by default. Mistral and Langfuse keys are optional.
 
-From the repository root, point `FOOTSTRAL_SENSOR_FILE` at the raw SoccerMon parquet file for the July 11, 2020 session:
+Set the `CLICKHOUSE_*` connection variables in `.env`, then run this command from the repository root.
 
 ```bash
-FOOTSTRAL_SENSOR_FILE="$PWD/../SoccerMon_TeamA_2020-07-11.parquet" \
 FOOTSTRAL_FRONTEND_ORIGIN=http://localhost:8080 \
 uv run --no-project --python 3.13 --with-requirements backend/requirements-replay.txt \
-  uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000
+  uvicorn app.main:app --app-dir backend --env-file .env --host 127.0.0.1 --port 8000
 ```
 
 | Variable | Purpose |
 |---|---|
-| `FOOTSTRAL_SENSOR_FILE` | Path to the SoccerMon sensor parquet file |
+| `CLICKHOUSE_DATABASE` | Database containing `soccermon_samples` (defaults to `default`) |
 | `FOOTSTRAL_FRONTEND_ORIGIN` | Exact origin of the frontend, allowed through CORS when the frontend and the API run on different origins |
 | `FOOTSTRAL_REPLAY_DB` | Directory of the embedded ClickHouse database |
 | `FOOTSTRAL_SUBJECTIVE_ZIP` | SoccerMon subjective-data archive |
@@ -118,6 +118,7 @@ curl -sS -X POST http://127.0.0.1:8000/api/replay/forecast \
 |---|---|
 | `sensor_as_of` | Cutoff in the sensor's local time, to the second, with no timezone suffix |
 | `player_id` | Optional for the player in the bundled extract |
+| `checkpoint` | `28M` (default), `123M` or `209M` |
 
 Each call computes a new forecast from the data available at the cutoff. The frontend uses the same endpoint for the manual refresh button and for auto-refresh.
 
@@ -140,12 +141,13 @@ curl -sS -X POST http://127.0.0.1:8000/api/replay/metrica/forecast \
 |---|---|
 | `slot` | Zero-based Metrica position index |
 | `as_of_s` | Replay time in seconds |
+| `checkpoint` | `28M` (default), `123M` or `209M` |
 
-- Timestral-28M forecasts ten windows of distance covered, in metres.
+- The selected Timestral model forecasts ten windows of distance covered, in metres.
 - History restarts at half-time and whenever a real substitution happens at that position. The endpoint returns `422` until the current segment has four valid windows.
 - `player_id` identifies the Metrica starter when known. Substitutes are tracked by position, because the frontend binary does not include their identifiers.
 
-### Prior-match index from IDSSE
+## Prior-match index from IDSSE
 
 The IDSSE loader uses the `PersonId` from the official match sheet to link each track to its player. For each match, put the three XML files of the release in `--data`, named `J03WOH.xml`, `J03WOH-events.xml` and `J03WOH-tracking.xml`, and so on. [IDSSE release and files](https://figshare.com/articles/dataset/An_integrated_dataset_of_spatiotemporal_and_event_data_in_elite_soccer/28196177)
 

@@ -2,7 +2,10 @@ import * as M from "./mock.js";
 import { seriesChart, sparkline, bindChartHover } from "./charts.js";
 import { pitchSVG, lineupSVG } from "./pitch.js";
 import { avatar } from "./avatar.js";
-import { sendFeedback, checkServices, fetchDistanceForecast, LIVE_API, runLoadGuard, getPlan, decidePlan, getBacktest } from "./api.js";
+import {
+  sendFeedback, checkServices, fetchDistanceForecast,
+  setTimestralCheckpoint, timestralCheckpoint, LIVE_API, runLoadGuard, getPlan, decidePlan, getBacktest,
+} from "./api.js";
 import * as LG from "./loadguard.js";
 import { loadMatch, realMatch } from "./match.js";
 import { mountSoccerMonCardio } from "./cardio.js";
@@ -199,7 +202,16 @@ function mountMatch() {
   $("#view").innerHTML = `
     <div class="match-grid">
       <section class="panel pitch-panel">
-        <header class="panel-head"><h2>Terrain · 4-3-3</h2><span id="match-meta" class="meta"></span></header>
+        <header class="panel-head">
+          <h2>Terrain · 4-3-3</h2><span id="match-meta" class="meta"></span>
+          <label class="meta timestral-model">Modèle Timestral
+            <select id="timestral-checkpoint">
+              <option value="28M">28M</option>
+              <option value="123M">123M</option>
+              <option value="209M">209M</option>
+            </select>
+          </label>
+        </header>
         <div id="pitch" class="pitch-box"></div>
         <p class="legend">
           <span><i class="sw ok"></i>Correcte</span>
@@ -217,6 +229,9 @@ function mountMatch() {
         </section>
       </div>
     </div>`;
+  const checkpoint = $("#timestral-checkpoint");
+  checkpoint.value = timestralCheckpoint;
+  checkpoint.addEventListener("change", () => setTimestralCheckpoint(checkpoint.value));
   const pitch = $("#pitch");
   const nearest = (e) => {
     const svg = pitch.querySelector("svg");
@@ -385,16 +400,19 @@ function mountPlayer(n, raw = String(n)) {
 const dist = { want: null, key: null, data: null, error: null, busy: false };
 
 function requestDistance(slot, asOfS) {
-  dist.want = { slot, asOfS, key: `${slot}:${asOfS}` };
+  const checkpoint = timestralCheckpoint;
+  const key = `${slot}:${asOfS}:${checkpoint}`;
+  dist.want = { slot, asOfS, checkpoint, key };
   pumpDistance();
+  return key;
 }
 
 async function pumpDistance() {
   if (dist.busy || !dist.want || dist.want.key === dist.key) return;
-  const { slot, asOfS, key } = dist.want;
+  const { slot, asOfS, checkpoint, key } = dist.want;
   dist.busy = true;
   try {
-    dist.data = await fetchDistanceForecast(slot, asOfS);
+    dist.data = await fetchDistanceForecast(slot, asOfS, checkpoint);
     dist.error = null;
   } catch (err) {
     dist.data = null;
@@ -416,9 +434,8 @@ function renderDistance(n, st, end, sub) {
 
   const slot = M.metricaSlot(st);
   const asOfS = end * 60;
-  requestDistance(slot, asOfS);
-  const fresh = dist.key === `${slot}:${asOfS}`;
-  const d = dist.data && dist.data.slot === slot ? dist.data : null;
+  const fresh = dist.key === requestDistance(slot, asOfS);
+  const d = dist.data?.slot === slot && dist.data?.checkpoint === timestralCheckpoint ? dist.data : null;
   if (!d) return empty(fresh && dist.error ? `Prévision indisponible : ${esc(dist.error)}` : "Prévision Timestral en cours…");
 
   const toMin = (s) => s / 60;

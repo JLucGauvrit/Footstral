@@ -91,7 +91,7 @@ L’onglet Cardio SoccerMon sélectionne l’heure capteur pour les mesures de l
 { "sensor_as_of": "2020-07-11T12:32:30" }
 ```
 
-Le graphique affiche `series.hr_bpm.history` et `series.hr_bpm.forecast`. L’historique vient du parquet capteur SoccerMon, à raison d’une FC moyenne par tranche de 30 secondes. Le modèle renvoie dix tranches de prévision, avec `q10`, `q50`, `q90`. Un rapport de performance existe le même jour pour le même pseudonyme. Le cutoff reste sur l’horloge capteur. Le backend se configure avec `FOOTSTRAL_SENSOR_FILE`.
+Le graphique affiche `series.hr_bpm.history` et `series.hr_bpm.forecast`. Le backend lit la table ClickHouse `soccermon_samples` pour la joueuse et la date demandées, jusqu’à l’heure capteur exclue. Il calcule la FC moyenne par tranche de 30 secondes. Le modèle renvoie dix tranches de prévision, avec `q10`, `q50` et `q90`. Un rapport de performance existe le même jour pour le même pseudonyme.
 
 ## Positions sur le terrain (vrai match rejoué)
 Le terrain rejoue un vrai match : **Metrica Sports, données d'exemple, match 2** (anonymisé, libre d'usage en citant la source, https://github.com/metrica-sports/sample-data).
