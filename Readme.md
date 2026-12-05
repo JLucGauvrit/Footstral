@@ -56,6 +56,26 @@ curl -sS -X POST http://127.0.0.1:8000/api/replay/metrica/forecast \
 
 `slot` est l’indice de poste Metrica à partir de zéro. `as_of_s` est l’instant du replay en secondes. Timestral-28M prévoit dix tranches de distance en mètres. L’historique repart après la mi-temps ou le remplacement réel au poste et la route répond `422` tant qu’il manque quatre tranches valides dans le segment courant. `player_id` identifie le titulaire Metrica quand il est connu. Les entrants sont suivis par poste, le binaire du front ne publiant pas leurs identifiants.
 
+### Index des matchs précédents sur IDSSE
+
+Le pilote IDSSE utilise le `PersonId` de la feuille officielle pour relier chaque piste au joueur. Pour chaque match, placer dans `--data` les trois XML de la publication, nommés `J03WOH.xml`, `J03WOH-events.xml` et `J03WOH-tracking.xml`, et ainsi de suite. [Publication IDSSE et fichiers](https://figshare.com/articles/dataset/An_integrated_dataset_of_spatiotemporal_and_event_data_in_elite_soccer/28196177)
+
+```bash
+PYTHONPATH=backend uv run --no-project --python 3.13 --with-requirements backend/requirements-replay.txt \
+  python -m app.idsse_index --data .tmp/codex/prior-matches \
+  --database .tmp/codex/prior-matches/clickhouse J03WOH J03WOY J03WPY
+```
+
+L’index ClickHouse ordonne les tranches par joueur, date de rencontre, match, période et temps de jeu. La distance est la somme des déplacements entre positions consécutives du tracking 25 Hz. Elle reste inconnue sous 99 % de couverture. Les débuts et fins de période bornent le calcul. La requête `prior_fixtures` sélectionne les rencontres terminées avant le coup d’envoi du match courant et les observations dont la tranche est terminée au cutoff. Les horodatages servent de disponibilité simulée du replay.
+
+```bash
+PYTHONPATH=backend uv run --no-project --python 3.13 --with-requirements backend/requirements-replay.txt \
+  python -m app.idsse_backtest --database .tmp/codex/prior-matches/clickhouse \
+  --match DFL-MAT-J03WPY --output .tmp/codex/prior-matches/backtest.json
+```
+
+Le test compare, sur les mêmes départs espacés de cinq minutes, Timestral-28M avec la mi-temps courante, le match courant, et le match enrichi par le profil médian du même joueur sur les rencontres précédentes. Le profil est aligné par période et tranche de 30 secondes. Le score rapporte le nombre de cas et de joueurs, l’erreur absolue par tranche et sur le total, la couverture q10–q90 et l’amplitude des médianes. Les observations du match réservé qui suivent le cutoff servent au score.
+
 ## Démarrage
 
 ```bash
