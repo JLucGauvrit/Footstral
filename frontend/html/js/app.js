@@ -453,8 +453,15 @@ function mountSquad() {
           <tbody id="squad-body"></tbody>
         </table></div>
       </section>
-      <aside id="squad-stats" class="squad-side" aria-label="Statistiques collectives"></aside>
+      <div class="squad-side">
+        <section class="panel" aria-labelledby="squad-cardio-title">
+          <header class="panel-head"><h2 id="squad-cardio-title">BPM prévus à 5 minutes</h2></header>
+          <div id="squad-cardio"></div>
+        </section>
+        <aside id="squad-stats" class="squad-side" aria-label="Statistiques collectives"></aside>
+      </div>
     </div>`;
+  mountSoccerMonCardio($("#squad-cardio"));
 }
 
 function squadStatsHTML() {
