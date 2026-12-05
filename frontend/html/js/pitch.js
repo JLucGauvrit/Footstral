@@ -1,5 +1,4 @@
-// Terrain vu de dessus (105 × 68 m). La joueuse « focalisée » (survolée, sinon la plus
-// entamée) est mise en avant : halo et étiquette.
+// Terrain vu de dessus (105 × 68 m). La joueuse survolée est mise en avant : halo et étiquette.
 import { ballAt, homePosition, awayPositions } from "./mock.js";
 
 const STRIPES = Array.from({ length: 10 }, (_, i) =>
@@ -49,18 +48,21 @@ export function pitchSVG(states, t, focusN) {
     s += `<text class="num" x="${f2(x)}" y="${f2(y + 0.7)}">${st.player.n}</text></g>`;
   }
 
+  const [ballX, ballY] = ballAt(t);
+  s += `<circle class="ball" cx="${f2(ballX)}" cy="${f2(ballY)}" r="0.85"/>`;
+
+  // Étiquette centrée au-dessus de la joueuse survolée (en dessous si elle est collée au bord haut).
   if (focus) {
     const [x, y] = focus.p;
-    const w = 15.5, h = 5.2;
-    const left = x - w - 4 > -3;              // étiquette à gauche si la place le permet
-    const bx = left ? x - w - 4 : x + 4;
-    const by = y - h / 2;
+    const w = 15.5, h = 5.2, gap = 4.4, tip = 1.2;
+    const above = y - gap - h > -3.5;
+    const bx = Math.max(-3.5, Math.min(108.5 - w, x - w / 2));
+    const by = above ? y - gap - h : y + gap;
+    const edge = above ? by + h : by;
+    const point = above ? edge + tip : edge - tip;
     s += `<g class="callout"><rect x="${f2(bx)}" y="${f2(by)}" width="${w}" height="${h}" rx="1"/>`;
-    s += `<path d="M${f2(bx + w / 2 - 1.1)} ${f2(by + h)} L${f2(bx + w / 2)} ${f2(by + h + 1.2)} L${f2(bx + w / 2 + 1.1)} ${f2(by + h)} Z"/>`;
+    s += `<path d="M${f2(x - 1.1)} ${f2(edge)} L${f2(x)} ${f2(point)} L${f2(x + 1.1)} ${f2(edge)} Z"/>`;
     s += `<text x="${f2(bx + w / 2)}" y="${f2(by + 3.55)}">n°${focus.st.player.n} · ${Math.round(focus.st.reserve)} %</text></g>`;
   }
-
-  const [bx, by] = ballAt(t);
-  s += `<circle class="ball" cx="${f2(bx)}" cy="${f2(by)}" r="0.85"/>`;
   return s + "</svg>";
 }

@@ -238,10 +238,9 @@ function mountMatch() {
   });
 }
 
+// Halo et étiquette uniquement sur la joueuse que la souris survole.
 function focusPlayer() {
-  if (state.hoverN && state.snap.byN[state.hoverN]) return state.hoverN;
-  const field = state.snap.states.filter((s) => s.player.pos !== "GB").sort((a, b) => a.reserve - b.reserve);
-  return field[0] ? field[0].player.n : null;
+  return state.hoverN && state.snap.byN[state.hoverN] ? state.hoverN : null;
 }
 
 function updateMatch() {
