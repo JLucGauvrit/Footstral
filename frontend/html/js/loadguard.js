@@ -16,7 +16,7 @@ const VERDICT = { ok: "Rien de bloquant", caution: "Prudence" };
 const POS_FR = { GK: "Gardien", DEF: "Défenseur", MID: "Milieu", ATT: "Attaquant" };
 
 /** status : idle | running | done | error. run : réponse de POST /api/loadguard/run. */
-export const lg = { status: "idle", startedAt: 0, run: null, state: null, error: "", decisionError: "", backtest: null, deciding: false, restOpen: false };
+export const lg = { status: "idle", startedAt: 0, run: null, state: null, error: "", decisionError: "", backtest: null, deciding: false, restOpen: false, msgOpen: false };
 
 export function restore() {
   try {
@@ -103,12 +103,23 @@ export function pitchPlayers(lineup) {
 }
 
 // ---------------------------------------------------------------- rendu
+// Raisons de risque produites en anglais par backend/app/risk.py, traduites pour le staff.
+const REASONS = [
+  [/^injured (\d+) days ago \(< (\d+)\)$/, (m) => `blessé il y a ${m[1]} jours (moins de ${m[2]})`],
+  [/^load ([\d.]+) min in last 28 days \(> (\d+)\)$/, (m) => `${Number(m[1]).toLocaleString("fr-FR")} min jouées sur 28 jours (plus de ${Number(m[2]).toLocaleString("fr-FR")})`],
+  [/^(\d+) matches in last 10 days \(>= (\d+)\)$/, (m) => `${m[1]} matchs en 10 jours (${m[2]} ou plus)`],
+];
+const reasonFR = (r) => {
+  for (const [re, fr] of REASONS) { const m = re.exec(r); if (m) return fr(m); }
+  return r;
+};
+
 /** Prévision Timestral : toujours le point avec sa fourchette q10 – q90, jamais seul. */
 function forecastHTML(fc) {
-  if (!fc) return `<span class="lg-fc none">règles seules</span>`;
+  if (!fc) return "";
   const max = 2.5, at = (v) => Math.min(100, Math.max(0, (v / max) * 100));
   const lo = at(fc.q10), hi = at(fc.q90);
-  return `<span class="lg-fc" title="Valeur attendue (buts + passes par 90 min) et fourchette q10 – q90 de Timestral">
+  return `<span class="lg-fc" title="Valeur attendue (buts + passes par 90 min) et fourchette q10 – q90">
       <span class="lg-band" aria-hidden="true"><i style="left:${lo}%;width:${Math.max(1.5, hi - lo)}%"></i><b style="left:${at(fc.point)}%"></b></span>
       <span class="lg-fc-num">${num(fc.point)} <small>(${num(fc.q10)} – ${num(fc.q90)})</small></span>
     </span>`;
@@ -118,13 +129,18 @@ function rowHTML(l) {
   const p = squadPlayer(l.name);
   const face = p ? avatar(p.n, l.role === "rest" ? "out" : "home", 30)
     : `<span class="avatar lg-initials" aria-hidden="true">${esc(initials(l.name))}</span>`;
-  const why = l.risk_reasons && l.risk_reasons.length ? `<small class="lg-why">${esc(l.risk_reasons.join(" ; "))}</small>` : "";
+  const why = l.risk_reasons && l.risk_reasons.length ? `<small class="lg-why">${esc(l.risk_reasons.map(reasonFR).join(" ; "))}</small>` : "";
   const name = p ? `<a href="#/joueuse/${p.n}" data-focus="lg-p-${p.n}"><b>${esc(l.name)}</b></a>` : `<b>${esc(l.name)}</b>`;
+  const riskChip = l.risk && l.risk !== "green"
+    ? `<span class="chip lg-risk ${esc(l.risk)}" title="Plafond ${l.minute_cap} min">${esc(RISK[l.risk] || l.risk)}</span>`
+    : "";
   return `<li class="lg-row ${esc(l.role)}">
       ${face}
       <span class="who">${name}<small>${esc(POS_FR[l.position] || l.position)}</small>${why}</span>
-      <span class="chip lg-risk ${esc(l.risk)}" title="Plafond ${l.minute_cap} min">${esc(RISK[l.risk] || l.risk)}</span>
-      <span class="lg-min" title="Minutes prévues / plafond">${l.minutes}<small>/${l.minute_cap}</small></span>
+      <span class="lg-meta">
+        ${riskChip}
+        <span class="lg-min" title="Minutes prévues / plafond">${l.minutes}<small>/${l.minute_cap}'</small></span>
+      </span>
       ${forecastHTML(l.forecast)}
     </li>`;
 }
@@ -148,14 +164,57 @@ export function elapsedText(now = performance.now()) {
 export function statusHTML() {
   if (lg.status === "running") {
     return `<p class="lg-running"><span class="lg-spin" aria-hidden="true"></span>
-        L'agent travaille. Comptez 1 à 2 minutes.</p>
-      <p class="panel-foot">Mistral Large lit la question, l'agent données interroge ClickHouse, des règles fixent les plafonds de minutes, Timestral prévoit les 3 prochains matchs, puis un critique relit le plan.</p>`;
+        Analyse en cours (1 à 2 minutes)…</p>
+      <p class="panel-foot">Calcul des plafonds de minutes par joueur et projection sur les 3 prochains matchs.</p>`;
   }
-  if (lg.status === "error") return `<p class="lg-error" role="alert">L'agent n'a pas pu proposer de plan : ${esc(lg.error)}.</p>`;
+  if (lg.status === "error") return `<p class="lg-error" role="alert">Analyse indisponible : ${esc(lg.error)}.</p>`;
   if (lg.status === "idle") {
-    return `<p class="board-note">L'agent propose qui commence, qui entre en cours de match et qui se repose, avec une prévision Timestral et un plafond de minutes par joueur. Rien n'est appliqué sans votre validation.</p>`;
+    return `<p class="board-note">Propose le onze de départ, les relais prévus et les joueurs à ménager avec un plafond de minutes. Rien n'est appliqué sans votre validation.</p>`;
   }
   return "";
+}
+
+function formatMessageHTML(msg) {
+  if (!msg) return "";
+  const cleaned = String(msg)
+    .replace(/\s*\(valeur attendue[^)]*\)/gi, "")
+    .replace(/,\s*valeur attendue[^)]*(?=\))/gi, "")
+    .replace(/\s*\(q10[^)]*\)/gi, "")
+    .replace(/\s{2,}/g, " ")
+    .replace(/\s+([.,])/g, "$1")
+    .trim();
+  const parts = cleaned.split(/(?<=\.)\s+(?=[A-ZÀ-ÖØ-Ý])/).filter(Boolean);
+  if (parts.length <= 1) return `<p class="lg-msg-p">${esc(cleaned)}</p>`;
+  return `<ul class="lg-msg-list">${parts.map((pt) => `<li>${esc(pt)}</li>`).join("")}</ul>`;
+}
+
+function summaryHTML(p, s) {
+  const start = p.lineup.filter((l) => l.role === "start");
+  const sub = p.lineup.filter((l) => l.role === "sub");
+  const rest = p.lineup.filter((l) => l.role === "rest");
+  const mins = start.map((l) => l.minutes);
+  const startSub = mins.length
+    ? (Math.min(...mins) === Math.max(...mins) ? `${mins[0]} min` : `${Math.min(...mins)}–${Math.max(...mins)} min`)
+    : "—";
+  const subCaps = sub.map((l) => l.minute_cap).filter(Boolean);
+  const subTxt = subCaps.length ? `${Math.max(...subCaps)} min max` : "relais";
+  const shortLast = (name) => name.trim().split(/\s+/).slice(-1)[0];
+  const subWatch = sub.filter((l) => l.risk !== "green" || (l.risk_reasons && l.risk_reasons.length));
+  const restNote = rest.length ? rest.map((l) => shortLast(l.name)).join(", ") : "aucun";
+  const capsOk = !p.used_fallback && s.caps_respected === 1;
+  return `
+    <div class="lg-summary-box">
+      <div class="lg-kpis">
+        <div class="lg-kpi"><b>${start.length}</b><span>Titulaires</span><small>${startSub}</small></div>
+        <div class="lg-kpi"><b>${sub.length}</b><span>Entrants</span><small>${subTxt}</small></div>
+        <div class="lg-kpi"><b>${rest.length}</b><span>Au repos</span><small>${rest.length ? "ménagés" : "effectif complet"}</small></div>
+      </div>
+      <div class="lg-notes">
+        ${subWatch.length ? `<p><span>Temps limité :</span> ${esc(subWatch.map((l) => shortLast(l.name)).join(", "))}</p>` : ""}
+        ${rest.length ? `<p><span>Ménagés :</span> ${esc(restNote)}</p>` : ""}
+        <p class="lg-cap-badge ${capsOk ? "ok" : "warn"}">${capsOk ? "Plafonds médicaux respectés" : "Plan ajusté selon plafonds"}</p>
+      </div>
+    </div>`;
 }
 
 export function resultHTML() {
@@ -171,30 +230,38 @@ export function resultHTML() {
   }).join("");
   const critic = p.critic || {};
   const flags = critic.flags || [];
+  const hasCritic = Boolean(critic.summary || flags.length);
   const decided = lg.state && lg.state !== "pending";
   const decision = decided
     ? `<p class="board-note lg-decided ${esc(lg.state)}">${lg.state === "approved"
-      ? "Plan approuvé. L'exécution (simulée) est enregistrée dans le journal des actions."
-      : "Plan rejeté. Rien n'est exécuté ; la décision est enregistrée."}</p>`
-    : `<p class="board-note">En attente de votre décision. Rien n'est appliqué sans approbation.</p>`;
+      ? "Plan approuvé : le onze de départ est mis à jour pour le match."
+      : "Plan rejeté : la composition précédente est conservée."}</p>`
+    : `<p class="board-note">En attente de votre validation pour appliquer ce onze.</p>`;
   return `
-    <div class="lg-message">${esc(p.message)}</div>
-    ${p.used_fallback ? `<p class="lg-warn">Le premier plan de l'IA enfreignait une règle (${esc((p.guardrail_violations || []).join(" ; "))}) : plan de secours calculé par les règles.</p>` : ""}
-    ${groups}
-    <div class="lg-critic ${esc(critic.verdict || "")}">
-      <h3>Relecture du critique${critic.verdict ? ` · ${esc(VERDICT[critic.verdict] || critic.verdict)}` : ""}</h3>
+    ${summaryHTML(p, s)}
+    ${hasCritic ? `<div class="lg-critic ${esc(critic.verdict || "")}">
+      <h3>Points de vigilance${critic.verdict ? ` · ${esc(VERDICT[critic.verdict] || critic.verdict)}` : ""}</h3>
       ${critic.summary ? `<p>${esc(critic.summary)}</p>` : ""}
       ${flags.length ? `<ul>${flags.map((f) => `<li>${esc(f)}</li>`).join("")}</ul>` : ""}
-    </div>
-    <div class="lg-proof">
-      <p class="lg-proof-line">Prévisions ${esc(p.timestral_model || "Timestral")} stockées dans ClickHouse ·
-        ${p.used_fallback ? "premier plan de l'IA hors règles, <b>plan de secours appliqué</b>" : `plafonds de minutes respectés <b>${s.caps_respected === 1 ? "oui" : "non"}</b>`} ·
-        <b>${s.grounded_numbers == null ? "n/d" : Math.round(s.grounded_numbers * 100) + " %"}</b> des chiffres fondés sur les données (juge LLM) ·
-        ${(r.llm_calls || []).length} appels Mistral, <b>${num(r.cost_usd, 3)} $</b>, ${Math.round(r.seconds || 0)} s</p>
-      ${backtestHTML()}
-      ${r.storage_errors && r.storage_errors.length ? `<p class="lg-warn">Stockage ClickHouse incomplet : ${esc(r.storage_errors.join(" | "))}</p>` : ""}
-      ${r.trace_url ? `<p><a class="lg-trace" href="${esc(r.trace_url)}" target="_blank" rel="noopener">Ouvrir la trace Langfuse</a></p>` : ""}
-    </div>
+    </div>` : ""}
+    ${p.used_fallback ? `<p class="lg-warn">Plan ajusté automatiquement selon les plafonds médicaux (${esc((p.guardrail_violations || []).join(" ; "))}).</p>` : ""}
+    ${groups}
+    <details class="why-tech lg-summary"${lg.msgOpen ? " open" : ""}>
+      <summary>Synthèse rédigée</summary>
+      <div class="why-tech-body lg-message">${formatMessageHTML(p.message)}</div>
+    </details>
+    <details class="why-tech lg-tech">
+      <summary>Détails techniques &amp; traçabilité (${Math.round(r.seconds || 0)} s)</summary>
+      <div class="why-tech-body lg-proof">
+        <p class="lg-proof-line">Modèle ${esc(p.timestral_model || "Timestral")} ·
+          ${p.used_fallback ? "plan de secours appliqué" : `plafonds respectés : <b>${s.caps_respected === 1 ? "oui" : "non"}</b>`} ·
+          <b>${s.grounded_numbers == null ? "n/d" : Math.round(s.grounded_numbers * 100) + " %"}</b> de chiffres vérifiés ·
+          ${(r.llm_calls || []).length} appels, <b>${num(r.cost_usd, 3)} $</b></p>
+        ${backtestHTML()}
+        ${r.storage_errors && r.storage_errors.length ? `<p class="lg-warn">Stockage incomplet : ${esc(r.storage_errors.join(" | "))}</p>` : ""}
+        ${r.trace_url ? `<p><a class="lg-trace" href="${esc(r.trace_url)}" target="_blank" rel="noopener">Ouvrir la trace Langfuse</a></p>` : ""}
+      </div>
+    </details>
     ${decision}
     ${lg.decisionError ? `<p class="lg-error" role="alert">${esc(lg.decisionError)}</p>` : ""}`;
 }

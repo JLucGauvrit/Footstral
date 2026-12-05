@@ -2,7 +2,7 @@ import * as M from "./mock.js";
 import { seriesChart, sparkline, bindChartHover } from "./charts.js";
 import { pitchSVG, lineupSVG } from "./pitch.js";
 import { avatar } from "./avatar.js";
-import { sendFeedback, sendLineupFeedback, checkServices, LIVE_API, runLoadGuard, getPlan, decidePlan, getBacktest } from "./api.js";
+import { sendFeedback, checkServices, LIVE_API, runLoadGuard, getPlan, decidePlan, getBacktest } from "./api.js";
 import * as LG from "./loadguard.js";
 import { loadMatch, realMatch } from "./match.js";
 
@@ -37,8 +37,7 @@ const state = {
   starred: new Set([32]),
   announced: new Set(),
   route: { view: "match" },
-  xiView: "proposed",      // composition affichée avant match : agent, proposée ou actuelle
-  xiDecision: null,        // "accept" | "keep" : choix du staff sur la proposition
+  xiView: "current",       // composition affichée avant match : agent ou actuelle
   liveTab: "reserve",
   squadSort: { key: "forme", dir: 1 },
   minute: -1,
@@ -65,10 +64,15 @@ function score(seconds) {
 function renderTop() {
   const m = state.snap.minute;
   const sc = score(state.clock);
-  setHTML($("#score"), `
+  const prematch = state.route.view === "prematch";
+  setHTML($("#score"), prematch ? `
+    <span class="team-wrap"><img class="club-crest" src="img/fulham.svg" alt="" width="17" height="22"><span class="team">${M.TEAMS.home.short}</span></span>
+    <span class="score-vs">VS</span>
+    <span class="team-wrap"><span class="team team-away">${M.TEAMS.away.short}</span><img class="club-crest away" src="img/tottenham.svg" alt="" width="14" height="22"></span>
+    <span class="minute prematch-tag">Avant-match</span>` : `
     <span class="team-wrap"><img class="club-crest" src="img/fulham.svg" alt="" width="17" height="22"><span class="team">${M.TEAMS.home.short}</span></span>
     <span class="goals">${sc.home}<i>:</i>${sc.away}</span>
-    <span class="team-wrap"><span class="team team-away">${M.TEAMS.away.short}</span><i class="kit-pip away" aria-hidden="true"></i></span>
+    <span class="team-wrap"><span class="team team-away">${M.TEAMS.away.short}</span><img class="club-crest away" src="img/tottenham.svg" alt="" width="14" height="22"></span>
     <span class="minute">${m}'</span>`);
   const alerts = state.snap.recos.length;
   const bell = $("#bell");
@@ -200,7 +204,7 @@ function mountMatch() {
           <span><i class="sw ok"></i>Correcte</span>
           <span><i class="sw watch"></i>Vigilance</span>
           <span><i class="sw out"></i>Critique</span>
-          <span><i class="sw opp"></i>Adversaire</span>
+          <span><i class="sw opp"></i>Tottenham</span>
         </p>
       </section>
       <div class="side">
@@ -594,16 +598,14 @@ function updateSquad() {
 const LINE_NAME = { G: "Gardiens", D: "Défenseurs", M: "Milieux", A: "Attaquants" };
 const RISK_TEXT = { high: "risque de blessure élevé", medium: "risque modéré", low: "" };
 const formeLevel = (f) => (f >= 75 ? "ok" : f >= 60 ? "watch" : "out");
-const plural = (n, w) => `${n} ${w}${n > 1 ? "s" : ""}`;
 
 function mountPrematch() {
   $("#view").innerHTML = `
     <div class="match-grid prematch">
       <section class="panel pitch-panel">
         <header class="panel-head"><h2>Composition · 4-3-3</h2>
-          <div class="tabs" role="tablist" aria-label="Composition affichée">
-            <button role="tab" id="xi-tab-agent" aria-controls="lineup" data-xiview="agent" hidden>Agent</button>
-            <button role="tab" id="xi-tab-proposed" aria-controls="lineup" data-xiview="proposed">Proposée</button>
+          <div class="tabs" id="xi-tabs" role="tablist" aria-label="Composition affichée" hidden>
+            <button role="tab" id="xi-tab-agent" aria-controls="lineup" data-xiview="agent">Plan</button>
             <button role="tab" id="xi-tab-current" aria-controls="lineup" data-xiview="current">Actuelle</button>
           </div></header>
         <div id="lineup" class="pitch-box" role="tabpanel"></div>
@@ -611,19 +613,19 @@ function mountPrematch() {
       </section>
       <div class="side">
         <section class="panel board lg" aria-labelledby="lg-title">
-          <header class="panel-head"><h2 id="lg-title" tabindex="-1">Agent Load Guard</h2><span class="meta">Mistral · Timestral · ClickHouse</span></header>
+          <header class="panel-head"><h2 id="lg-title" tabindex="-1">Charge &amp; temps de jeu</h2><span class="meta">Plafonds avant match</span></header>
           <form id="lg-form" class="lg-form">
-            <label for="lg-question">Question au staff</label>
+            <label for="lg-question">Consigne pour ce match</label>
             <div class="lg-ask">
               <input id="lg-question" type="text" maxlength="300" value="${esc(LG.DEFAULT_QUESTION)}" autocomplete="off">
-              <button class="btn go" id="lg-run" type="submit">Lancer l'agent</button>
+              <button class="btn ghost" id="lg-run" type="submit">Calculer le plan</button>
             </div>
           </form>
           <div id="lg-status" aria-live="polite"></div>
           <p id="lg-elapsed" class="lg-elapsed" aria-hidden="true" hidden></p>
           <div id="lg-result"></div>
           <div id="lg-decide" class="lg-decide" hidden>
-            <label for="lg-comment">Commentaire (facultatif)</label>
+            <label for="lg-comment">Note du staff (facultatif)</label>
             <input id="lg-comment" type="text" maxlength="300" autocomplete="off">
             <div class="board-actions">
               <button class="btn go" data-act="lg-approve">Approuver le plan</button>
@@ -631,11 +633,9 @@ function mountPrematch() {
             </div>
           </div>
         </section>
-        <div id="xi-board"></div>
         <section class="panel reserve-panel">
-          <header class="panel-head"><h2>Effectif · ${M.PLAYERS.length} joueurs</h2><span class="meta">Forme du matin · risque de blessure</span></header>
-          <ol id="roster" class="res-list"></ol>
-          <p class="panel-foot">Indice d'un joueur à un poste : ½ niveau habituel + ½ forme du jour − risque de blessure, réduit hors de son poste.</p>
+          <header class="panel-head"><h2>Effectif · ${M.PLAYERS.length} joueurs</h2><span id="roster-meta" class="meta">Forme du matin</span></header>
+          <ol id="roster" class="res-list match-list roster-list"></ol>
         </section>
       </div>
     </div>`;
@@ -685,6 +685,7 @@ function mountPrematch() {
   // « Au repos » garde son état ouvert/fermé quand le résultat est redessiné.
   $("#lg-result").addEventListener("toggle", (e) => {
     if (e.target.matches("details.lg-rest")) LG.lg.restOpen = e.target.open;
+    if (e.target.matches("details.lg-summary")) LG.lg.msgOpen = e.target.open;
   }, true);
   if (!lgBacktestAsked) {
     lgBacktestAsked = true;
@@ -696,7 +697,7 @@ function mountPrematch() {
 let lgBacktestAsked = false;
 let lgTimer = 0;
 const hasPlan = () => Boolean(LG.lg.run);
-const xiViews = () => (hasPlan() ? ["agent", "proposed", "current"] : ["proposed", "current"]);
+const xiViews = () => (hasPlan() ? ["agent", "current"] : ["current"]);
 const STATE_FR = { approved: "approuvé", rejected: "rejeté", pending: "en attente" };
 
 /** Plan approuvé (ici, sur un autre poste ou avant un rechargement) : le direct démarre avec son onze. */
@@ -704,7 +705,7 @@ function applyApproved(announce) {
   const xi = LG.agentXI(LG.lg.run.plan.lineup);
   if (xi) {
     M.setStartingXI(xi);
-    Object.assign(state, { subs: [], snoozed: new Map(), decisions: [], announced: new Set(), pinned: null, xiDecision: "accept" });
+    Object.assign(state, { subs: [], snoozed: new Map(), decisions: [], announced: new Set(), pinned: null });
   }
   if (announce) {
     toast(xi ? "Plan approuvé : le match en direct démarre avec le onze de l'agent."
@@ -734,7 +735,7 @@ function renderLG() {
   const running = lg.status === "running";
   const run = $("#lg-run");
   run.disabled = running;
-  run.textContent = running ? "L'agent travaille…" : hasPlan() ? "Relancer l'agent" : "Lancer l'agent";
+  run.textContent = running ? "Calcul en cours…" : hasPlan() ? "Recalculer le plan" : "Calculer le plan";
   $("#lg-question").disabled = running;
   setHTML(status, LG.statusHTML());
   renderLGClock();
@@ -814,11 +815,11 @@ async function decideAgent(action) {
 function renderPrematch() {
   const box = $("#lineup");
   if (!box) return;
-  const prop = M.proposeXI();
-  const changedSlots = new Set(prop.changes.map((c) => c.slot));
-  if (!xiViews().includes(state.xiView)) state.xiView = "proposed";
+  const current = M.startingXI();
+  if (!xiViews().includes(state.xiView)) state.xiView = "current";
   const agentView = state.xiView === "agent";
-  const shown = state.xiView === "current" ? prop.current : prop.proposed;
+  const tabs = $("#xi-tabs");
+  if (tabs) tabs.hidden = !hasPlan();
   document.querySelectorAll("[data-xiview]").forEach((t) => {
     const on = t.dataset.xiview === state.xiView;
     t.hidden = !xiViews().includes(t.dataset.xiview);
@@ -827,111 +828,57 @@ function renderPrematch() {
   });
   box.setAttribute("aria-labelledby", `xi-tab-${state.xiView}`);
   setHTML($("#xi-legend"), agentView
-    ? `<span><i class="sw ok"></i>Risque vert · 90 min max</span><span><i class="sw watch"></i>Orange · 70 min max</span>
-       <span><i class="sw out"></i>Rouge · repos</span><span>Anneau : minutes prévues sur 90</span>`
+    ? `<span><i class="sw ok"></i>Risque vert · 90 min</span><span><i class="sw watch"></i>Vigilance · 70 min</span>
+       <span><i class="sw out"></i>Repos</span><span>Anneau : minutes prévues</span>`
     : `<span><i class="sw ok"></i>Forme ≥ 75</span><span><i class="sw watch"></i>60 à 74</span>
-       <span><i class="sw out"></i>Sous 60</span><span><i class="sw changed"></i>Poste changé par la proposition</span>`);
+       <span><i class="sw out"></i>Sous 60</span>`);
+  const rMeta = $("#roster-meta");
+  if (rMeta) rMeta.textContent = agentView ? "Plan proposé · forme du matin" : "Composition actuelle · forme du matin";
   renderLG();
 
-  setHTML(box, agentView ? lineupSVG(LG.pitchPlayers(LG.lg.run.plan.lineup)) : lineupSVG(shown.map((n, i) => {
+  setHTML(box, agentView ? lineupSVG(LG.pitchPlayers(LG.lg.run.plan.lineup)) : lineupSVG(current.map((n, i) => {
     const p = M.byN[n], slot = M.FORMATION[i];
     const off = p.pos !== slot.pos ? ` (${p.pos})` : "";
     return {
       n, x: slot.slot[0], y: slot.slot[1], forme: p.forme, level: formeLevel(p.forme),
-      changed: changedSlots.has(i),
+      changed: false,
       label: `${slot.pos}${off} · ${p.forme}`,
       aria: `${p.name}, ${M.POS_LABEL[slot.pos]}, forme ${p.forme}`,
     };
   })));
 
-  // Carte de proposition
-  let board;
-  if (prop.changes.length) {
-    board = `
-      <section class="panel board proposal" aria-label="Composition conseillée">
-        <header class="panel-head">
-          <h2 id="xi-title" tabindex="-1">Composition conseillée</h2>
-          <span class="board-count">${plural(prop.changes.length, "changement")}</span>
-        </header>
-        <p class="xi-index">Indice d'équipe <strong>${prop.index.current} → ${prop.index.proposed}</strong></p>
-        <ul class="xi-changes">${prop.changes.map((c) => `
-          <li>
-            <div class="xi-change">
-              <span class="xi-pos" title="${esc(M.POS_LABEL[c.pos])}">${c.pos}</span>
-              <a class="xi-who out" href="#/joueuse/${c.out.n}">${avatar(c.out.n, "out", 30)}<span><b>${esc(c.out.name)}</b><small>Forme ${c.out.forme}</small></span></a>
-              <span class="xi-arrow" aria-hidden="true">→</span><span class="sr">remplacé par</span>
-              <a class="xi-who in" href="#/joueuse/${c.in.n}">${avatar(c.in.n, "in", 30)}<span><b>${esc(c.in.name)}</b><small>Forme ${c.in.forme}</small></span></a>
-              <span class="xi-gain" title="Gain d'indice">${c.gain >= 0 ? "+" : "−"}${Math.abs(c.gain)}</span>
-            </div>
-            <p class="xi-why">${c.why.length ? `${esc(c.out.name)} : ${esc(c.why.join(", "))}.` : `${esc(c.in.name)} apporte plus à ce poste.`}${c.fit < 1 ? ` ${esc(c.in.name)} joue hors de son poste habituel (${c.in.pos}).` : ""}${c.moves.map((m) => ` ${esc(m.player.name)} passe de ${m.from} à ${m.to}.`).join("")}</p>
-          </li>`).join("")}
-        </ul>
-        ${state.xiDecision === "keep" ? `<p class="board-note">Vous avez gardé la composition actuelle. La proposition reste disponible.</p>` : ""}
-        <div class="board-actions">
-          <button class="btn go" data-act="xi-accept">Valider la composition</button>
-          <button class="btn ghost" data-act="xi-keep">Garder l'actuelle</button>
-        </div>
-      </section>`;
-  } else {
-    const changed = M.startingXI().some((n, i) => n !== M.DEFAULT_XI[i]);
-    board = `
-      <section class="panel board calm" aria-label="Composition">
-        <header class="panel-head"><h2 id="xi-title" tabindex="-1">Composition</h2><span class="meta">Indice d'équipe ${prop.index.current}</span></header>
-        <p class="board-note">${state.xiDecision === "accept"
-          ? "Composition validée. Le match en direct démarre avec ce onze ; aucun autre changement n'est conseillé."
-          : "La composition actuelle est déjà la meilleure option du jour."}</p>
-        ${changed ? `<div class="board-actions"><button class="btn link" data-act="xi-reset">Revenir à la composition d'origine</button></div>` : ""}
-      </section>`;
-  }
-  keepFocus(() => setHTML($("#xi-board"), board));
-
-  // Effectif complet, par ligne
+  // Effectif complet, synchronisé avec l'onglet affiché (Plan ou Actuelle)
   const agentNs = agentView ? LG.agentPitch(LG.lg.run.plan.lineup).filter((s) => s.p).map((s) => s.p.n) : null;
-  const inProp = new Set(agentNs || prop.proposed), inCur = new Set(prop.current);
+  const inShown = new Set(agentView ? agentNs : current);
+  const inBase = new Set(current);
   const rows = ["G", "D", "M", "A"].map((line) => {
     const ps = M.PLAYERS.filter((p) => p.line === line)
-      .sort((a, b) => (inProp.has(b.n) - inProp.has(a.n)) || b.forme - a.forme);
+      .sort((a, b) => (inShown.has(b.n) - inShown.has(a.n)) || b.forme - a.forme);
     return `<li class="res-group">${LINE_NAME[line]}</li>` + ps.map((p) => {
-      const entering = inProp.has(p.n) && !inCur.has(p.n), leaving = inCur.has(p.n) && !inProp.has(p.n);
-      const chip = entering ? `<span class="chip ok">Entre</span>` : leaving ? `<span class="chip out">Sort</span>`
-        : inProp.has(p.n) ? `<span class="chip ok">Titulaire</span>` : `<span class="chip">Banc</span>`;
+      const entering = agentView && inShown.has(p.n) && !inBase.has(p.n);
+      const leaving = agentView && inBase.has(p.n) && !inShown.has(p.n);
+      const badge = entering ? `<span class="chip ok">Entre</span>`
+        : leaving ? `<span class="chip out">Sort</span>` : "";
+      const roleTxt = inShown.has(p.n) ? "titulaire" : "banc";
       const risk = M.injuryRisk(p).level;
       const lvl = formeLevel(p.forme);
       return `<li>
-        <a class="res-row ${lvl}" href="#/joueuse/${p.n}" data-focus="ro-${p.n}">
-          ${avatar(p.n, entering ? "in" : leaving ? "out" : "home", 34)}
-          <span class="who"><b>${esc(p.name)}</b><small>${p.pos} · niveau ${p.niveau}</small></span>
+        <a class="res-row ${lvl}${inShown.has(p.n) ? "" : " is-bench"}" href="#/joueuse/${p.n}" data-focus="ro-${p.n}">
+          <span class="res-num">${p.n}</span>
+          ${avatar(p.n, entering ? "in" : leaving ? "out" : "home", 30)}
+          <span class="who"><b>${esc(p.name)}</b><small>${p.pos} · ${roleTxt}</small></span>
           <span class="meter"><span class="bar ${lvl}" style="--v:${p.forme}"><i></i></span>${RISK_TEXT[risk] ? `<small class="risk ${risk}">${RISK_TEXT[risk]}</small>` : ""}</span>
           <span class="val">${p.forme}</span>
-          ${chip}
+          ${badge}
         </a></li>`;
     }).join("");
   }).join("");
   keepFocus(() => {
-    setHTML($("#roster"), rows);
+    const rosterEl = $("#roster");
+    if (rosterEl) rosterEl.classList.toggle("no-badges", !agentView);
+    setHTML(rosterEl, rows);
     syncListHover("#roster", "ro-", state.hoverN, false);
   });
-}
-
-async function decideXI(decision) {
-  const prop = M.proposeXI();
-  if (decision === "accept" || decision === "reset") {
-    M.setStartingXI(decision === "accept" ? prop.proposed : M.DEFAULT_XI);
-    // Le match en direct repart de cette composition : changements et alertes passés sont effacés.
-    Object.assign(state, { subs: [], snoozed: new Map(), decisions: [], announced: new Set(), pinned: null });
-  }
-  state.xiDecision = decision === "reset" ? null : decision;
-  if (decision === "accept") {
-    const ins = prop.changes.map((c) => `n°${c.in.n}`);
-    toast(ins.length ? `Composition validée : ${ins.join(" et ")} titulaire${ins.length > 1 ? "s" : ""}.` : "Composition validée.");
-  } else if (decision === "keep") toast("Composition actuelle conservée.");
-  else toast("Composition d'origine rétablie.");
-  refresh(true);
-  // Le bouton cliqué a disparu avec l'ancienne carte : le focus clavier reprend sur son titre.
-  if (!document.activeElement || document.activeElement === document.body) $("#xi-title")?.focus();
-  if (decision === "reset") return;
-  const res = await sendLineupFeedback(prop, decision);
-  if (!res.ok) toast("La décision n'a pas pu être envoyée au backend. Elle reste appliquée ici.");
 }
 
 // ---------------------------------------------------------------- dialogue « Détails »
@@ -1002,12 +949,6 @@ document.addEventListener("click", (e) => {
       if (r) { decideLockUntil = performance.now() + LOCK_MS; decide(r, a); }
     } else if (a === "why") { const r = findReco(out); if (r) openWhy(r); }
     else if (a === "pin") { state.pinned = Number(out); refresh(true); }
-    else if (a === "xi-accept" || a === "xi-keep" || a === "xi-reset") {
-      // Le 2e clic d'un double-clic tomberait sur la carte redessinée : on l'ignore.
-      if (e.detail > 1 || performance.now() < decideLockUntil) return;
-      decideLockUntil = performance.now() + LOCK_MS;
-      decideXI(a.slice(3));
-    }
     else if (a === "lg-approve" || a === "lg-reject") {
       if (e.detail > 1 || performance.now() < decideLockUntil) return;
       decideLockUntil = performance.now() + LOCK_MS;
