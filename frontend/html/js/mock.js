@@ -115,6 +115,8 @@ export const PLAYERS = [
 export const byN = Object.fromEntries(PLAYERS.map((p) => [p.n, p]));
 const SLOT = Object.fromEntries(STARTERS.map((s) => [s.n, s.slot]));
 const SLOT_INDEX = new Map(STARTERS.map((s, i) => [s.slot, i]));   // la remplaçante reprend le poste
+/** Indice du poste (0–10) dans le tracking Metrica, celui qu'attend /api/replay/metrica/forecast. */
+export const metricaSlot = (entry) => SLOT_INDEX.get(entry.slot);
 
 // ---------------------------------------------------------------- séries en match
 /** Réserve (% de l'intensité habituelle) après `played` minutes de jeu. */

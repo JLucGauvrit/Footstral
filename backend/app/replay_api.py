@@ -102,6 +102,51 @@ def replay_forecast(request: ForecastRequest, response: Response):
     }
 
 
+def _metrica_tracking():
+    data_dir = os.getenv("FOOTSTRAL_METRICA_DATA_DIR")
+    if not data_dir:
+        raise HTTPException(503, "Configurer FOOTSTRAL_METRICA_DATA_DIR avec les données du terrain de Direct.")
+    try:
+        from .metrica import load_tracking
+
+        return load_tracking(Path(data_dir).resolve())
+    except Exception as error:
+        logger.exception("Chargement du tracking Metrica impossible")
+        raise HTTPException(503, "Tracking Metrica indisponible ou illisible.") from error
+
+
+@router.get("/metrica/match")
+def metrica_match():
+    """Métadonnées du match Metrica : postes, mi-temps, remplacements réels."""
+    metadata, _ = _metrica_tracking()
+    from .metrica import MIN_WINDOWS
+
+    keys = ("source", "fps", "duration", "secondHalf", "slots", "slotPlayers", "realSubs", "goals")
+    return {key: metadata.get(key) for key in keys} | {
+        "step_s": STEP_S, "horizon_s": HORIZON_S, "min_windows": MIN_WINDOWS,
+    }
+
+
+@router.post("/metrica/history")
+def metrica_history(request: MetricaForecastRequest):
+    """Distance observée par tranche jusqu'à `as_of_s`, sans prévision.
+
+    Sert de vérité terrain au backtest : l'historique à `t + horizon` contient
+    les tranches réellement parcourues que la prévision émise à `t` visait."""
+    metadata, frames = _metrica_tracking()
+    from .metrica import distance_history
+
+    try:
+        history, stint_start, context_start = distance_history(metadata, frames, request.slot, request.as_of_s)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    return {
+        "slot": request.slot, "as_of_s": request.as_of_s,
+        "stint_start_s": stint_start, "context_start_s": context_start,
+        "step_s": STEP_S, "series": {"distance_m": {"history": history}},
+    }
+
+
 @router.post("/metrica/forecast")
 def metrica_forecast(request: MetricaForecastRequest, response: Response):
     data_dir = os.getenv("FOOTSTRAL_METRICA_DATA_DIR")
