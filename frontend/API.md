@@ -83,6 +83,16 @@ Sortie de l'agent (orchestrateur Mistral Large 4). Une entrée par changement co
 ### Déjà existantes (bandeau d'état)
 `GET /api/health`, `GET /api/clickhouse/ping`, `GET /api/langfuse/ping`.
 
+### `POST /api/replay/forecast`
+
+L’onglet Cardio SoccerMon sélectionne l’heure capteur pour les mesures de la joueuse norvégienne de l’équipe A, sur l’enregistrement du 11 juillet 2020.
+
+```json
+{ "sensor_as_of": "2020-07-11T12:32:30" }
+```
+
+Le graphique affiche `series.hr_bpm.history` et `series.hr_bpm.forecast`. L’historique vient du parquet capteur SoccerMon, à raison d’une FC moyenne par tranche de 30 secondes. Le modèle renvoie dix tranches de prévision, avec `q10`, `q50`, `q90`. Un rapport de performance existe le même jour pour le même pseudonyme. Le cutoff reste sur l’horloge capteur. Le backend se configure avec `FOOTSTRAL_SENSOR_FILE`.
+
 ## Positions sur le terrain (vrai match rejoué)
 Le terrain rejoue un vrai match : **Metrica Sports, données d'exemple, match 2** (anonymisé, libre d'usage en citant la source, https://github.com/metrica-sports/sample-data).
 `frontend/tools/build_match.py` le convertit en `frontend/html/data/match.bin` + `match.json` (5 images/s, notre équipe attaque toujours vers x = 105, durée 94 min, score final 3-2 avec les vrais buts).

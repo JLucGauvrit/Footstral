@@ -45,7 +45,7 @@ curl -sS -X POST http://127.0.0.1:8000/api/replay/forecast \
 - `run_id`, `sensor_as_of`, `checkpoint` et `coach_advice` identifient le calcul et l’avis. Les deux probabilités de blessure et la minute de match restent `null` pour cette séance.
 - En local, si le front et le backend sont servis sur deux origines, utiliser `http://127.0.0.1:8000` comme base API dans le front et définir `FOOTSTRAL_FRONTEND_ORIGIN` avec son origine exacte. Le proxy `/api` existant reste utilisable quand les deux services partagent une origine.
 
-### Direct sur le suivi Metrica
+### API du suivi Metrica
 
 Pour activer `POST /api/replay/metrica/forecast`, pointer `FOOTSTRAL_METRICA_DATA_DIR` vers `frontend/html/data` du front lancé. L’API utilise les mêmes fichiers `match.json` et `match.bin` que le terrain.
 
