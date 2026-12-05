@@ -50,6 +50,17 @@ def local_advice(evidence, prediction):
     }
 
 
+def parse_advice(text):
+    """Objet JSON de la réponse, même entouré de texte ou d'un bloc ```json."""
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end <= start:
+        raise ValueError("aucun objet JSON dans la réponse")
+    try:
+        return json.loads(text[start:end + 1])
+    except json.JSONDecodeError as error:
+        raise ValueError(f"JSON invalide ({error.msg})") from error
+
+
 def mistral_advice(read_evidence, issue_forecast, callbacks):
     from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
     from langchain_mistralai import ChatMistralAI
@@ -62,18 +73,29 @@ def mistral_advice(read_evidence, issue_forecast, callbacks):
             "Rends seulement un objet JSON avec action (continue, check_in ou prepare_substitute), "
             "signal (mesure chiffrée), forecast (dernière tranche, médiane et q10–q90 pour les deux cibles), "
             "uncertainty (ce qui pourrait changer la décision). Écris les trois textes en français et "
-            "garde la probabilité de blessure inconnue. Le staff décide du remplacement."
+            "garde la probabilité de blessure inconnue. Le staff décide du remplacement. "
+            "signal, forecast et uncertainty sont des phrases (chaînes de texte), jamais des objets : "
+            "les chiffres vont dans le texte. Le JSON doit être valide, sans texte autour."
         )),
         HumanMessage(content="Comment l’effort va-t-il évoluer et quelle action recommandes-tu ?"),
     ]
     called = set()
-    for _ in range(4):
+    for _ in range(6):
         message = assistant.invoke(messages, config={"callbacks": callbacks})
         if not message.tool_calls:
-            output = json.loads(message.text.strip().removeprefix("```json").removesuffix("```").strip())
-            if (called != tools.keys() or output.get("action") not in ACTION_NAMES
-                    or not all(isinstance(output.get(key), str) and output[key] for key in ("signal", "forecast", "uncertainty"))):
-                raise ValueError("Avis incomplet ou outils ignorés")
+            try:
+                output = parse_advice(message.text)
+                if called != tools.keys():
+                    raise ValueError("appelle d'abord read_evidence et issue_forecast")
+                if output.get("action") not in ACTION_NAMES:
+                    raise ValueError("action doit valoir continue, check_in ou prepare_substitute")
+                if not all(isinstance(output.get(key), str) and output[key] for key in ("signal", "forecast", "uncertainty")):
+                    raise ValueError("signal, forecast et uncertainty doivent être des phrases non vides")
+            except ValueError as error:  # JSON invalide (nombres à virgule, objet imbriqué…) : Mistral corrige
+                messages += [message, HumanMessage(content=(
+                    f"Réponse refusée : {error}. Renvoie uniquement l'objet JSON valide, avec des nombres "
+                    "à point décimal, et signal, forecast et uncertainty écrits comme des phrases."))]
+                continue
             return {key: output[key] for key in ("action", "signal", "forecast", "uncertainty")} | {"source": MODEL}
         messages.append(message)
         for call in message.tool_calls:

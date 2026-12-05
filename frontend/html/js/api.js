@@ -26,6 +26,17 @@ async function postReplay(path, body, signal) {
   return response;
 }
 
+export async function fetchSoccerMonBounds() {
+  try {
+    let response = await fetch("/api/replay/bounds", { cache: "no-store" });
+    if (API_BASE && response.status === 404) response = await fetch(`${API_BASE}/api/replay/bounds`, { cache: "no-store" });
+    if (!response.ok) return null;
+    return await response.json();
+  } catch {
+    return null;
+  }
+}
+
 export async function forecastSoccerMon(sensorAsOf, signal) {
   const response = await postReplay("/api/replay/forecast", { sensor_as_of: sensorAsOf, checkpoint: timestralCheckpoint }, signal);
   const result = await response.json();
