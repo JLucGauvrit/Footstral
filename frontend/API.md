@@ -88,3 +88,22 @@ Le terrain rejoue un vrai match : **Metrica Sports, données d'exemple, match 2*
 `frontend/tools/build_match.py` le convertit en `frontend/html/data/match.bin` + `match.json` (5 images/s, notre équipe attaque toujours vers x = 105, durée 94 min, score final 3-2 avec les vrais buts).
 Les 11 pistes de « Home » sont attribuées aux postes de notre 4-3-3 ; une remplaçante reprend la piste du poste de la joueuse qu'elle remplace.
 Quand le backend fournira `position` dans `/state`, il suffira de remplacer `homePosition` / `awayPositions` / `ballAt` de `js/mock.js`.
+
+## Avant-match : composition proposée
+Écran `#/avant-match`. Le calcul tourne aujourd'hui dans `js/mock.js` (`proposeXI`) ; le backend pourra le reprendre tel quel.
+- Valeur d'une joueuse à un poste = aptitude au poste (1 au poste naturel, 0,75 à 0,9 sur un poste voisin) × (½ niveau habituel + ½ forme du matin) − risque de blessure (charge aiguë/chronique au-dessus de 1,3, fatigue ≥ 4, courbatures ≥ 4). +2 à la joueuse déjà alignée, pour ne pas changer pour un gain marginal.
+- Affectation optimale des 11 postes du 4-3-3 sur les 18 joueuses (méthode hongroise).
+
+### `GET /api/lineup/proposal` (à faire)
+```json
+{ "proposed": [1, 2, 4, 5, 3, 6, 8, 10, 17, 9, 11], "current": [1, 2, 4, 5, 3, 6, 8, 12, 7, 9, 11],
+  "index": { "current": 75, "proposed": 80 },
+  "changes": [{ "slot": 7, "pos": "MC", "out": 12, "in": 10, "gain": 24, "why": ["forme basse (44)", "charge aiguë/chronique élevée (1,46)"] }] }
+```
+Les listes suivent l'ordre des postes : GB, DD, DC, DC, DG, MDC, MC, MC, AD, BU, AG.
+
+### `POST /api/lineup/feedback`  ← déjà appelé par le front (avec `?api`)
+```json
+{ "decision": "accept" | "keep", "proposed": [ … ], "current": [ … ] }
+```
+À enregistrer comme score Langfuse (`lineup_agreement` = 1 si `accept`, 0 sinon), comme `coach_agreement` pour les changements en match.
