@@ -1,4 +1,4 @@
-// Terrain vu de dessus (105 × 68 m). Tracé réglementaire, jauge circulaire de réserve et étiquette tactique au survol.
+// Top-down pitch (105 × 68 m). Regulation markings, circular reserve gauge and tactical label on hover.
 import { ballAt, homePosition, awayPositions } from "./mock.js";
 
 const STRIPES = Array.from({ length: 10 }, (_, i) =>
@@ -38,7 +38,7 @@ const shortName = (name = "") => {
 };
 
 export function pitchSVG(states, t, focusN) {
-  let s = `<svg viewBox="-4 -4 113 76" class="pitch" role="img" aria-label="Positions des joueurs sur le terrain">${MARKINGS}`;
+  let s = `<svg viewBox="-4 -4 113 76" class="pitch" role="img" aria-label="Player positions on the pitch">${MARKINGS}`;
   for (const [x, y] of awayPositions(t)) {
     s += `<circle class="opp" cx="${f2(x)}" cy="${f2(y)}" r="1.45"/>`;
   }
@@ -63,10 +63,10 @@ export function pitchSVG(states, t, focusN) {
   const [ballX, ballY] = ballAt(t);
   s += `<circle class="ball" cx="${f2(ballX)}" cy="${f2(ballY)}" r="0.85"/>`;
 
-  // Étiquette tactique centrée au-dessus du joueur survolé (en dessous si près du bord haut).
+  // Tactical label centred above the hovered player (below it when close to the top edge).
   if (focus) {
     const [x, y] = focus.p;
-    const label = `${shortName(focus.st.player.name)} · ${Math.round(focus.st.reserve)} %`;
+    const label = `${shortName(focus.st.player.name)} · ${Math.round(focus.st.reserve)}%`;
     const w = Math.max(21, label.length * 1.38 + 3.2), h = 5.2, gap = 4.5, tip = 1.1;
     const above = y - gap - h > -3.5;
     const bx = Math.max(-3.5, Math.min(108.5 - w, x - w / 2));
@@ -82,16 +82,16 @@ export function pitchSVG(states, t, focusN) {
 }
 
 /**
- * Composition sur le terrain (avant match) : chaque poste du 4-3-3 avec sa joueuse,
- * la jauge de forme du matin et, en surbrillance, les postes que la proposition change.
+ * Lineup on the pitch (pre-match): each 4-3-3 position with its player,
+ * the morning form gauge and, highlighted, the positions the proposal changes.
  * `players` : [{ n, x, y, forme, level, label, changed }].
  */
 export function lineupSVG(players) {
-  let s = `<svg viewBox="-4 -4 113 76" class="pitch lineup" role="group" aria-label="Composition de départ sur le terrain">${MARKINGS}`;
+  let s = `<svg viewBox="-4 -4 113 76" class="pitch lineup" role="group" aria-label="Starting lineup on the pitch">${MARKINGS}`;
   for (const pl of players) {
     const { x, y } = pl;
     const dash = (Math.max(0, Math.min(100, pl.forme)) / 100 * ARC_CIRC).toFixed(2);
-    // Sans n° de l'effectif (joueur vu seulement par l'agent) : pas de fiche à ouvrir.
+    // No squad number (player only known to the agent): no profile to open.
     const link = pl.n != null ? ` data-n="${pl.n}" tabindex="0" role="link"` : ` role="img"`;
     s += `<g class="pl ${pl.level}${pl.changed ? " focus changed" : ""}"${link} aria-label="${pl.aria}">`;
     if (pl.changed) {

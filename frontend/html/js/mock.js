@@ -1,13 +1,13 @@
-// Données de démonstration, déterministes (même graine = même match).
-// Les formes des objets suivent frontend/API.md : le backend pourra les
-// renvoyer à l'identique pour remplacer ce module.
-// Positions et buts : vrai match (js/match.js) dès qu'il est chargé, sinon simulation.
+// Deterministic demo data (same seed = same match).
+// Object shapes follow frontend/API.md: the backend can return them
+// unchanged to replace this module.
+// Positions and goals: real match (js/match.js) once it is loaded, simulation otherwise.
 import { realMatch, homeAt, awayAt, ballAtReal } from "./match.js";
 
-export const THRESHOLD = 60;        // réserve (%) sous laquelle on conseille de sortir la joueuse
-export let MATCH_MINUTES = 95;      // remplacé par la durée du vrai match
-export const HORIZON = 20;          // minutes prévues par « Timestral »
-export const MAX_SUBS = 5;          // changements autorisés par match
+export const THRESHOLD = 60;        // reserve (%) below which we advise taking the player off
+export let MATCH_MINUTES = 95;      // replaced by the real match duration
+export const HORIZON = 20;          // minutes forecast by "Timestral"
+export const MAX_SUBS = 5;          // substitutions allowed per match
 export const TEAMS = {
   home: { name: "Fulham FC", short: "FUL" },
   away: { name: "Tottenham Hotspur", short: "TOT" },
@@ -18,14 +18,14 @@ export const GOALS = [
   { minute: 78, side: "home" },
 ];
 
-/** Bascule sur le vrai match : sa durée et ses buts remplacent ceux de la simulation. */
+/** Switches to the real match: its duration and goals replace the simulated ones. */
 export function useRealMatch(meta) {
   if (!meta) return;
   MATCH_MINUTES = Math.floor(meta.duration / 60);
   GOALS.splice(0, GOALS.length, ...meta.goals.map((g) => ({ minute: g.minute, time: g.time, side: g.side })));
 }
 
-// ---------------------------------------------------------------- aléa stable
+// ---------------------------------------------------------------- stable randomness
 function hash(a, b) {
   let h = Math.imul(a ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul((b + 0x632be5ab) | 0, 0xc2b2ae35);
   h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d);
@@ -40,7 +40,9 @@ function smooth(seed, t) {
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const round1 = (v) => Math.round(v * 10) / 10;
 
-// ---------------------------------------------------------------- effectif (Fulham FC)
+// ---------------------------------------------------------------- squad (Fulham FC)
+// Position codes (GB, DD, DC…) are the data keys shared with data/match.json and
+// tools/build_match.py: keep them, and display POS_SHORT / POS_LABEL instead.
 const STARTERS = [
   { n: 1, pos: "GB", name: "Bernd Leno", slot: [6, 34] },
   { n: 2, pos: "DD", name: "Kenny Tete", slot: [24, 58] },
@@ -69,15 +71,18 @@ const OPP_SLOTS = [[6, 34], [24, 56], [20, 41], [20, 27], [24, 12], [44, 58], [4
   .map(([x, y]) => [105 - x, y]);
 const LINE = { GB: "G", DD: "D", DC: "D", DG: "D", MDC: "M", MC: "M", AD: "A", BU: "A", AG: "A" };
 export const POS_LABEL = {
-  GB: "Gardien", DD: "Latéral droit", DC: "Défenseur central", DG: "Latéral gauche",
-  MDC: "Milieu défensif", MC: "Milieu central", AD: "Ailier droit", BU: "Avant-centre", AG: "Ailier gauche",
+  GB: "Goalkeeper", DD: "Right back", DC: "Centre back", DG: "Left back",
+  MDC: "Defensive midfielder", MC: "Central midfielder", AD: "Right winger", BU: "Striker", AG: "Left winger",
 };
-// Niveau habituel (0–100) : la hiérarchie du staff, indépendante de la forme du jour.
+export const POS_SHORT = { GB: "GK", DD: "RB", DC: "CB", DG: "LB", MDC: "DM", MC: "CM", AD: "RW", BU: "ST", AG: "LW" };
+/** Short English label of a position code (GB → GK). */
+export const posShort = (pos) => POS_SHORT[pos] || pos;
+// Usual level (0–100): the staff's pecking order, independent of the day's form.
 const NIVEAU = {
   1: 86, 2: 80, 5: 83, 3: 82, 33: 84, 16: 82, 17: 83, 32: 85, 8: 83, 9: 84, 19: 80,
   23: 72, 4: 76, 31: 76, 21: 78, 30: 76, 10: 77, 20: 79, 6: 75, 7: 78,
 };
-// Quelques profils forcés pour que la démo raconte quelque chose.
+// A few forced profiles so the demo tells a story.
 const OVERRIDES = {
   32: { fatigue: 4, soreness: 3, sleepH: 6, sleepQ: 3, acwr: 1.46, stress: 4 },
   8: { acwr: 1.42, soreness: 3 },
@@ -112,7 +117,7 @@ function makePlayer(base, starter) {
     n,
     pos: base.pos,
     line: LINE[base.pos],
-    name: base.name || `Joueur ${n}`,
+    name: base.name || `Player ${n}`,
     code: "FUL-" + Math.floor(r(8) * 65535).toString(16).padStart(4, "0").toUpperCase(),
     starter,
     niveau: NIVEAU[n] ?? 70,
@@ -129,29 +134,29 @@ export const PLAYERS = [
 ];
 export const byN = Object.fromEntries(PLAYERS.map((p) => [p.n, p]));
 const SLOT = Object.fromEntries(STARTERS.map((s) => [s.n, s.slot]));
-const SLOT_INDEX = new Map(STARTERS.map((s, i) => [s.slot, i]));   // la remplaçante reprend le poste
-/** Indice du poste (0–10) dans le tracking Metrica, celui qu'attend /api/replay/metrica/forecast. */
+const SLOT_INDEX = new Map(STARTERS.map((s, i) => [s.slot, i]));   // the substitute takes over the position
+/** Position index (0–10) in the Metrica tracking, the one /api/replay/metrica/forecast expects. */
 export const metricaSlot = (entry) => SLOT_INDEX.get(entry.slot);
 
-// ---------------------------------------------------------------- composition de départ
-// XI[i] = n° de la joueuse alignée au poste i du 4-3-3 (ordre de STARTERS). Le staff la valide.
+// ---------------------------------------------------------------- starting lineup
+// XI[i] = shirt number of the player lined up at position i of the 4-3-3 (STARTERS order). The staff approves it.
 export const DEFAULT_XI = STARTERS.map((s) => s.n);
 let XI = [...DEFAULT_XI];
 export const FORMATION = STARTERS.map((s) => ({ pos: s.pos, slot: s.slot }));
 export const startingXI = () => [...XI];
 
-/** Remplace la composition de départ (11 n° distincts, un gardien au poste 0). */
+/** Replaces the starting lineup (11 distinct numbers, a goalkeeper at position 0). */
 export function setStartingXI(ns) {
   if (ns.length !== STARTERS.length || new Set(ns).size !== ns.length || !ns.every((n) => byN[n])) {
-    throw new Error("Composition invalide");
+    throw new Error("Invalid lineup");
   }
-  if (byN[ns[0]].pos !== "GB") throw new Error("Il faut un gardien au poste de gardien");
+  if (byN[ns[0]].pos !== "GB") throw new Error("A goalkeeper is required in the goalkeeper position");
   XI = [...ns];
   const on = new Set(XI);
   PLAYERS.forEach((p) => { p.starter = on.has(p.n); });
 }
 
-// Aptitude à jouer un poste : 1 au poste naturel, moins sur un poste voisin, 0 sinon.
+// Ability to play a position: 1 in the natural position, less in a neighbouring one, 0 otherwise.
 const FIT = {
   GB: { GB: 1 },
   DD: { DD: 1, DC: 0.85, DG: 0.8 },
@@ -164,9 +169,9 @@ const FIT = {
   AG: { AG: 1, AD: 0.85, BU: 0.85, MC: 0.75 },
 };
 export const fitFor = (p, slotPos) => FIT[slotPos][p.pos] || 0;
-const CONTINUITY = 2;   // bonus à la joueuse déjà alignée : on ne change pas pour un gain marginal
+const CONTINUITY = 2;   // bonus for the player already lined up: no change for a marginal gain
 
-/** Risque de blessure du jour, d'après la charge aiguë/chronique et le questionnaire. */
+/** Today's injury risk, from the acute:chronic load and the questionnaire. */
 export function injuryRisk(p) {
   const w = p.wellness;
   const penalty = Math.max(0, w.acwr - 1.3) * 80 + (w.soreness >= 4 ? 4 : 0) + (w.fatigue >= 4 ? 3 : 0);
@@ -175,27 +180,27 @@ export function injuryRisk(p) {
   return { penalty, level };
 }
 
-/** Points d'alerte lisibles pour le staff. */
+/** Warning points readable by the staff. */
 export function concerns(p, versus = null) {
   const w = p.wellness, v = versus && versus.wellness, out = [];
-  // Avec `versus` (la remplaçante), on ne garde que ce qui la distingue vraiment : un point
-  // qu'elle partage ou sur lequel elle est moins bien n'est pas une raison du changement.
-  if (p.forme < 60 && !(versus && versus.forme < 60)) out.push(`forme basse (${p.forme})`);
-  if (w.acwr > 1.3 && !(v && v.acwr >= w.acwr)) out.push(`charge aiguë/chronique élevée (${w.acwr.toFixed(2).replace(".", ",")})`);
-  if (w.fatigue >= 4 && !(v && v.fatigue >= w.fatigue)) out.push(`fatigue ressentie ${w.fatigue}/5`);
-  if (w.soreness >= 4 && !(v && v.soreness >= w.soreness)) out.push(`courbatures ${w.soreness}/5`);
-  if (w.sleepH < 6.5 && !(v && v.sleepH <= w.sleepH)) out.push(`${String(w.sleepH).replace(".", ",")} h de sommeil`);
+  // With `versus` (the substitute), keep only what really sets them apart: a point they share,
+  // or on which they are worse, is not a reason for the change.
+  if (p.forme < 60 && !(versus && versus.forme < 60)) out.push(`low form (${p.forme})`);
+  if (w.acwr > 1.3 && !(v && v.acwr >= w.acwr)) out.push(`high acute:chronic load (${w.acwr.toFixed(2)})`);
+  if (w.fatigue >= 4 && !(v && v.fatigue >= w.fatigue)) out.push(`perceived fatigue ${w.fatigue}/5`);
+  if (w.soreness >= 4 && !(v && v.soreness >= w.soreness)) out.push(`soreness ${w.soreness}/5`);
+  if (w.sleepH < 6.5 && !(v && v.sleepH <= w.sleepH)) out.push(`${w.sleepH} h of sleep`);
   return out;
 }
 
-/** Valeur d'une joueuse à un poste : moitié niveau habituel, moitié forme du jour, moins le risque. */
+/** Value of a player in a position: half usual level, half today's form, minus the risk. */
 export function slotValue(p, slotPos, current = false) {
   const fit = fitFor(p, slotPos);
   if (!fit) return -Infinity;
   return fit * (0.5 * p.niveau + 0.5 * p.forme) - injuryRisk(p).penalty + (current ? CONTINUITY : 0);
 }
 
-// Affectation optimale (méthode hongroise, minimisation) : n lignes ≤ m colonnes.
+// Optimal assignment (Hungarian method, minimisation): n rows ≤ m columns.
 function hungarian(cost) {
   const n = cost.length, m = cost[0].length, INF = 1e12;
   const u = new Array(n + 1).fill(0), v = new Array(m + 1).fill(0);
@@ -227,8 +232,8 @@ function hungarian(cost) {
 }
 
 /**
- * Composition proposée : maximise la somme des valeurs poste par poste sur tout l'effectif.
- * Renvoie les 11 postes, les changements par rapport à la composition actuelle et un indice d'équipe.
+ * Proposed lineup: maximises the sum of position-by-position values over the whole squad.
+ * Returns the 11 positions, the changes against the current lineup and a team index.
  */
 export function proposeXI() {
   const current = startingXI();
@@ -241,11 +246,11 @@ export function proposeXI() {
   const proposed = pick.map((j) => PLAYERS[j].n);
   const value = (xi) => xi.reduce((a, n, i) => a + slotValue(byN[n], STARTERS[i].pos), 0) / xi.length;
   const at = (xi, i) => slotValue(byN[xi[i]], STARTERS[i].pos);
-  // Changements à l'échelle des joueuses : une entrante prend le poste i ; la titulaire de ce poste
-  // sort, ou glisse à un autre poste dont la titulaire sort, etc. On suit la chaîne jusqu'à la sortante.
+  // Changes at player level: an incoming player takes position i; that position's starter
+  // goes off, or slides to another position whose starter goes off, etc. Follow the chain to the outgoing player.
   const changes = [];
   proposed.forEach((n, i) => {
-    if (current.includes(n)) return;                 // pas une entrante (déjà titulaire)
+    if (current.includes(n)) return;                 // not an incoming player (already a starter)
     const moves = [];
     let slot = i, gain = at(proposed, i) - at(current, i);
     while (proposed.includes(current[slot])) {
@@ -270,8 +275,8 @@ export function proposeXI() {
   };
 }
 
-// ---------------------------------------------------------------- séries en match
-/** Réserve (% de l'intensité habituelle) après `played` minutes de jeu. */
+// ---------------------------------------------------------------- in-match series
+/** Reserve (% of usual intensity) after `played` minutes of play. */
 export function reserveAt(p, played) {
   if (played < 0) return null;
   const start = 97 - (100 - p.forme) * 0.15;
@@ -281,14 +286,14 @@ export function reserveAt(p, played) {
   return clamp(start - p.k * played - effort - late + noise, 8, 100);
 }
 
-/** Fréquence cardiaque (bpm) après `played` minutes. */
+/** Heart rate (bpm) after `played` minutes. */
 export function hrAt(p, played) {
   if (played < 0) return null;
   return p.hrBase + 7 * smooth(p.n * 3 + 2, played / 3) + (100 - reserveAt(p, played)) * 0.32
     + (hash(p.n * 29, Math.floor(played)) - 0.5) * 3;
 }
 
-/** Prévision simulée : tendance des 10 dernières valeurs, fourchette qui s'élargit. */
+/** Simulated forecast: trend of the last 10 values, with a widening band. */
 export function forecastFrom(values, horizon, { spread = 0.4, base = 1, maxSlope = 0.1, window = 14 } = {}) {
   const pts = values.slice(-window);
   const last = pts[pts.length - 1];
@@ -314,7 +319,7 @@ function etaBelow(points, key, threshold) {
   return hit ? hit.h : null;
 }
 
-/** Composition à la minute `minute`, en appliquant les changements déjà faits. */
+/** Lineup at minute `minute`, applying the substitutions already made. */
 export function lineupAt(minute, subs) {
   const lineup = XI.map((n, i) => ({ player: byN[n], slot: STARTERS[i].slot, entered: 0 }));
   [...subs].filter((s) => s.minute <= minute).sort((a, b) => a.minute - b.minute).forEach((sub) => {
@@ -324,7 +329,7 @@ export function lineupAt(minute, subs) {
   return lineup;
 }
 
-/** État d'une joueuse sur le terrain à une minute entière. */
+/** State of a player on the pitch at a whole minute. */
 export function playerState(entry, minute) {
   const p = entry.player;
   const played = Math.max(0, Math.floor(minute) - entry.entered);
@@ -343,7 +348,7 @@ export function playerState(entry, minute) {
   let status = "ok";
   if (below || (eta.mid !== null && eta.mid <= 10 && now < THRESHOLD + 10)) status = "out";
   else if ((eta.mid !== null && eta.mid <= HORIZON) || now < 70) status = "watch";
-  // Pas de conseil de changement pour la gardienne : au plus « à surveiller ».
+  // No substitution advice for the goalkeeper: "watch" at most.
   if (p.pos === "GB" && status === "out") status = "watch";
   return {
     player: p, slot: entry.slot, entered: entry.entered, played,
@@ -378,12 +383,12 @@ export function awayPositions(t) {
   return OPP_SLOTS.map((slot, i) => moveFrom(slot, 100 + i, t, i === 0));
 }
 
-// ---------------------------------------------------------------- recommandations (sortie « agent »)
+// ---------------------------------------------------------------- recommendations ("agent" output)
 export function freshestBench(line, subs, taken = new Set()) {
   if (subs.length + taken.size >= MAX_SUBS) return null;
   const used = new Set([...subs.flatMap((s) => [s.in, s.out]), ...taken]);
-  // Jamais une joueuse sous le seuil le matin ni nettement exposée à la blessure (celles que
-  // l'avant-match écarte) ; à forme égale, le risque de blessure départage.
+  // Never a player below the threshold in the morning or clearly exposed to injury (the ones
+  // the pre-match screen leaves out); at equal form, injury risk breaks the tie.
   const pool = PLAYERS.filter((p) => !p.starter && !used.has(p.n) && p.pos !== "GB"
     && p.forme >= THRESHOLD && injuryRisk(p).penalty < 5);
   const sameLine = pool.filter((p) => p.line === line);
@@ -391,26 +396,26 @@ export function freshestBench(line, subs, taken = new Set()) {
   return [...(sameLine.length ? sameLine : pool)].sort((a, b) => ready(b) - ready(a))[0] || null;
 }
 
-/** Phrase complète sur l'échéance, sans doublon « sous le seuil ». */
+/** Full sentence about the deadline, without repeating "below the threshold". */
 export function etaPhrase(eta, { html = false } = {}) {
   const b = (t) => (html ? `<strong>${t}</strong>` : t);
-  if (eta.mid === 0) return `${b("Déjà sous le seuil")} de ${THRESHOLD} %`;
-  if (eta.mid === null) return `Au-dessus du seuil de ${THRESHOLD} % ${b(`pour au moins ${HORIZON} min`)}`;
+  if (eta.mid === 0) return `${b("Already below")} the ${THRESHOLD}% threshold`;
+  if (eta.mid === null) return `Above the ${THRESHOLD}% threshold ${b(`for at least ${HORIZON} min`)}`;
   const f = formatEta(eta);
   const range = f.range ? (html ? ` <span class="range">(${f.range} min)</span>` : ` (${f.range} min)`) : "";
-  return `Sous le seuil de ${THRESHOLD} % ${b(f.main)}${range}`;
+  return `Below the ${THRESHOLD}% threshold ${b(f.main)}${range}`;
 }
 
 export function formatEta(eta) {
-  if (eta.mid === 0) return { main: "déjà sous le seuil", range: "" };
-  if (eta.mid === null) return { main: `au-delà de ${HORIZON} min`, range: "" };
+  if (eta.mid === 0) return { main: "already below threshold", range: "" };
+  if (eta.mid === null) return { main: `beyond ${HORIZON} min`, range: "" };
   const late = eta.late === null ? `${HORIZON}+` : eta.late;
-  return { main: `dans ~${eta.mid} min`, range: `${eta.early ?? eta.mid}–${late}` };
+  return { main: `in ~${eta.mid} min`, range: `${eta.early ?? eta.mid}–${late}` };
 }
 
 export function recommendations(states, minute, subs, snoozed) {
-  const done = subs.filter((x) => x.minute <= minute);   // changements déjà faits à cette minute
-  const taken = new Set();                                // remplaçantes déjà proposées
+  const done = subs.filter((x) => x.minute <= minute);   // substitutions already made at this minute
+  const taken = new Set();                                // substitutes already proposed
   const urgency = (a, b) => (a.eta.mid ?? 99) - (b.eta.mid ?? 99) || a.reserve - b.reserve;
   return states
     .filter((s) => s.status === "out" && s.player.pos !== "GB")
@@ -426,7 +431,7 @@ export function recommendations(states, minute, subs, snoozed) {
       const eta = formatEta(s.eta);
       const r = Math.round(s.reserve);
       const trend = round1(s.slope * 10);
-      const trendTxt = `${trend > 0 ? "+" : ""}${String(trend).replace(".", ",")}`;
+      const trendTxt = `${trend > 0 ? "+" : ""}${trend}`;
       return {
         id: `${s.player.n}-${minute}`,
         minute,
@@ -437,16 +442,16 @@ export function recommendations(states, minute, subs, snoozed) {
         trend: trendTxt,
         eta: s.eta,
         etaText: eta,
-        detail: `Réserve ${r} %, tendance ${trendTxt} pts sur 10 min. `
-          + `${sub.name} est le plus frais du banc à ce poste (forme ${sub.forme}).`,
-        reason: `Réserve ${r} %, tendance ${trendTxt} pts sur 10 min. ${etaPhrase(s.eta)}. `
-          + `${sub.name} est le plus frais du banc à ce poste (forme ${sub.forme}).`,
+        detail: `Reserve ${r}%, trend ${trendTxt} pts over 10 min. `
+          + `${sub.name} is the freshest bench option for this position (form ${sub.forme}).`,
+        reason: `Reserve ${r}%, trend ${trendTxt} pts over 10 min. ${etaPhrase(s.eta)}. `
+          + `${sub.name} is the freshest bench option for this position (form ${sub.forme}).`,
       };
     })
     .filter(Boolean);
 }
 
-/** Trace simulée de l'exécution multi-agents qui a produit la recommandation. */
+/** Simulated trace of the multi-agent run that produced the recommendation. */
 export function traceFor(reco) {
   const p = reco.out;
   const played = Math.max(0, reco.minute - (reco.entered || 0));
@@ -459,17 +464,17 @@ export function traceFor(reco) {
     latency: (3.4 + hash(p.n, reco.minute) * 1.8).toFixed(1),
     cost: (0.009 + hash(reco.minute, p.n) * 0.006).toFixed(3),
     steps: [
-      { agent: "Orchestrateur", model: "Mistral Large 4", text: `Alerte sur la n°${p.n} à la ${reco.minute}e. Plan : extraire l'intensité, prévoir 20 min, faire vérifier, rédiger un conseil.` },
-      { agent: "Agent données", model: "ClickHouse", code: `SELECT toStartOfInterval(ts, INTERVAL 5 MINUTE) AS t,\n       avg(speed > 5.5) AS part_haute_intensite,\n       avg(heart_rate)  AS bpm\nFROM gps_samples\nWHERE match_id = {match:UInt32} AND player_id = '${p.code}'\nGROUP BY t ORDER BY t` },
-      { agent: "Agent prévision", model: "Timestral", text: `Réserve prévue à la ${reco.minute + 10}e : ${Math.round(fc.q50)} % (${Math.round(fc.q10)}–${Math.round(fc.q90)}).` },
-      { agent: "Critique", model: "Mistral Small", text: `Fourchette cohérente avec l'historique. Le cardio confirme : ${bpm >= 0 ? "+" : ""}${bpm} bpm sur 15 min à vitesse comparable. Le reste de l'équipe garde son intensité, donc la baisse ne vient pas du scénario du match.` },
-      { agent: "Rédacteur", model: "Mistral Large 4", text: reco.reason },
+      { agent: "Orchestrator", model: "Mistral Large 4", text: `Alert on #${p.n} at ${reco.minute}'. Plan: extract intensity, forecast 20 min, have it checked, write a recommendation.` },
+      { agent: "Data agent", model: "ClickHouse", code: `SELECT toStartOfInterval(ts, INTERVAL 5 MINUTE) AS t,\n       avg(speed > 5.5) AS high_intensity_share,\n       avg(heart_rate)  AS bpm\nFROM gps_samples\nWHERE match_id = {match:UInt32} AND player_id = '${p.code}'\nGROUP BY t ORDER BY t` },
+      { agent: "Forecast agent", model: "Timestral", text: `Forecast reserve at ${reco.minute + 10}': ${Math.round(fc.q50)}% (${Math.round(fc.q10)}–${Math.round(fc.q90)}).` },
+      { agent: "Critic", model: "Mistral Small", text: `Band consistent with history. Heart rate confirms it: ${bpm >= 0 ? "+" : ""}${bpm} bpm over 15 min at comparable speed. The rest of the team keeps its intensity, so the drop does not come from the flow of the match.` },
+      { agent: "Writer", model: "Mistral Large 4", text: reco.reason },
     ],
   };
 }
 
-// ---------------------------------------------------------------- forme avant match
-/** 14 jours d'historique et 7 jours de prévision de la forme du matin. */
+// ---------------------------------------------------------------- pre-match form
+/** 14 days of history and 7 days of forecast of the morning form. */
 export function formeSeries(p) {
   const hist = [];
   for (let d = -13; d <= 0; d++) {
@@ -484,15 +489,15 @@ export function formeSeries(p) {
   return { history: hist, forecast };
 }
 
-/** Facteurs du questionnaire du matin, avec un drapeau quand ils pèsent. */
+/** Morning questionnaire factors, flagged when they weigh on the player. */
 export function wellnessFactors(p) {
   const w = p.wellness;
   return [
-    { label: "Sommeil", value: `${String(w.sleepH).replace(".", ",")} h`, flag: w.sleepH < 7 },
-    { label: "Qualité du sommeil", value: `${w.sleepQ}/5`, flag: w.sleepQ <= 2 },
-    { label: "Courbatures", value: `${w.soreness}/5`, flag: w.soreness >= 4 },
-    { label: "Fatigue ressentie", value: `${w.fatigue}/5`, flag: w.fatigue >= 4 },
+    { label: "Sleep", value: `${w.sleepH} h`, flag: w.sleepH < 7 },
+    { label: "Sleep quality", value: `${w.sleepQ}/5`, flag: w.sleepQ <= 2 },
+    { label: "Soreness", value: `${w.soreness}/5`, flag: w.soreness >= 4 },
+    { label: "Perceived fatigue", value: `${w.fatigue}/5`, flag: w.fatigue >= 4 },
     { label: "Stress", value: `${w.stress}/10`, flag: w.stress >= 7 },
-    { label: "Charge aiguë / chronique", value: String(w.acwr.toFixed(2)).replace(".", ","), flag: w.acwr > 1.3 },
+    { label: "Acute:chronic load", value: w.acwr.toFixed(2), flag: w.acwr > 1.3 },
   ];
 }

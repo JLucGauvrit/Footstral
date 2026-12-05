@@ -1,13 +1,13 @@
 <!doctype html>
-<html lang="fr">
+<html lang="en">
 
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Footstral · Fulham FC · Banc de touche</title>
+  <title>Footstral · Fulham FC · Dugout</title>
   <link rel="icon" type="image/svg+xml" href="img/ffc-icon.svg?v=2">
   <meta name="description"
-    content="Réserve des joueurs en direct et changements conseillés avant le coup de moins bien.">
+    content="Live player reserve and suggested substitutions before the dip in performance.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link
@@ -17,21 +17,21 @@
 </head>
 
 <body>
-  <a class="skip" href="#view">Aller au contenu</a>
+  <a class="skip" href="#view">Skip to content</a>
   <header class="topbar">
     <div class="top-left">
       <a class="brand" href="#/match">FOOT<span class="brand-sub">STRAL</span></a>
-      <nav class="nav" aria-label="Écrans">
-        <a class="pill" href="#/avant-match" data-nav="prematch">Avant-match</a>
-        <a class="pill" href="#/match" data-nav="match">Direct</a>
-        <a class="pill" href="#/effectif" data-nav="squad">Effectif</a>
+      <nav class="nav" aria-label="Screens">
+        <a class="pill" href="#/prematch" data-nav="prematch">Pre-match</a>
+        <a class="pill" href="#/match" data-nav="match">Live</a>
+        <a class="pill" href="#/squad" data-nav="squad">Squad</a>
       </nav>
     </div>
     <div id="score" class="scorebox" aria-label="Score"></div>
     <div class="top-right">
       <div class="gear-wrap">
         <button id="gear" class="icon-btn" aria-expanded="false" aria-controls="gear-menu"
-          aria-label="Réglages et état des services">
+          aria-label="Settings and service status">
           <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
             <path d="M12 8.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8Z" fill="none" stroke="currentColor"
               stroke-width="1.6" />
@@ -52,30 +52,30 @@
 
   <main id="view" tabindex="-1"></main>
 
-  <footer class="replay" aria-label="Lecture du match">
-    <button id="play" class="btn ghost" aria-pressed="false">Lecture</button>
+  <footer class="replay" aria-label="Match replay">
+    <button id="play" class="btn ghost" aria-pressed="false">Play</button>
     <span id="clock" class="clock">00:00</span>
     <div class="seek">
       <div id="marks" class="marks"></div>
-      <label><span class="sr">Position dans le match</span>
+      <label><span class="sr">Position in the match</span>
         <input id="seek" type="range" min="0" step="1" value="0">
       </label>
       <div class="ruler" aria-hidden="true">
         <span>0'</span><span>45'</span><span>90'</span>
       </div>
     </div>
-    <div class="speeds" role="group" aria-label="Vitesse de lecture">
-      <button class="btn box" data-speed="1" title="Temps réel">x1</button>
+    <div class="speeds" role="group" aria-label="Playback speed">
+      <button class="btn box" data-speed="1" title="Real time">x1</button>
       <button class="btn box" data-speed="2">x2</button>
       <button class="btn box" data-speed="5">x5</button>
       <button class="btn box" data-speed="10">x10</button>
     </div>
-    <button id="restart" class="btn link">Rejouer</button>
+    <button id="restart" class="btn link">Restart</button>
   </footer>
 
   <dialog id="why" closedby="any" aria-labelledby="why-title">
     <div id="why-body"></div>
-    <form method="dialog"><button id="why-close" class="btn ghost">Fermer</button></form>
+    <form method="dialog"><button id="why-close" class="btn ghost">Close</button></form>
   </dialog>
 
   <div id="toasts" class="toasts" aria-live="polite"></div>

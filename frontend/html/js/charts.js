@@ -1,4 +1,4 @@
-// Graphiques SVG sans dépendance : historique avec dégradé, zone critique sous seuil, cône de prévision et inspection au survol.
+// Dependency-free SVG charts: history with gradient, critical zone below threshold, forecast cone and hover inspection.
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 let gradSeq = 0;
@@ -14,7 +14,7 @@ function layout(o) {
 
 /**
  * history  : [{x, y}]
- * forecast : [{x, q10, q50, q90}] (le premier point est « maintenant »)
+ * forecast : [{x, q10, q50, q90}] (the first point is "now")
  */
 export function seriesChart(o) {
   const { W, H, L, R, T, B, sx, sy } = layout(o);
@@ -41,7 +41,7 @@ export function seriesChart(o) {
   }
   if (o.threshold != null) {
     s += `<line class="thr" x1="${L}" x2="${W - R}" y1="${sy(o.threshold)}" y2="${sy(o.threshold)}"/>`;
-    s += `<text class="thr-label" x="${L + 6}" y="${sy(o.threshold) - 6}">${esc(o.thresholdLabel || "Seuil")}</text>`;
+    s += `<text class="thr-label" x="${L + 6}" y="${sy(o.threshold) - 6}">${esc(o.thresholdLabel || "Threshold")}</text>`;
   }
   if (o.forecast && o.forecast.length > 1) {
     const up = o.forecast.map((p) => pt(p.x, p.q90));
@@ -62,7 +62,7 @@ export function seriesChart(o) {
   if (o.nowX != null) {
     s += `<line class="now" x1="${sx(o.nowX)}" x2="${sx(o.nowX)}" y1="${T - 6}" y2="${H - B}"/>`;
     const anchor = sx(o.nowX) > W - R - 80 ? "end" : "start";
-    s += `<text class="now-label" x="${sx(o.nowX) + (anchor === "start" ? 5 : -5)}" y="${T - 10 + 8}" text-anchor="${anchor}">${esc(o.nowLabel || "Maintenant")}</text>`;
+    s += `<text class="now-label" x="${sx(o.nowX) + (anchor === "start" ? 5 : -5)}" y="${T - 10 + 8}" text-anchor="${anchor}">${esc(o.nowLabel || "Now")}</text>`;
   }
   if (o.crossing) {
     s += `<circle class="cross" cx="${sx(o.crossing.x)}" cy="${sy(o.crossing.y)}" r="4.5"/>`;
@@ -75,7 +75,7 @@ export function seriesChart(o) {
   return s + "</svg>";
 }
 
-/** Active l'inspection au survol sur un conteneur `.chart-box` sans recréer les écouteurs. */
+/** Enables hover inspection on a `.chart-box` container without recreating the listeners. */
 export function bindChartHover(box, opts) {
   if (!box) return;
   box._chartOpts = opts;
@@ -136,7 +136,7 @@ export function bindChartHover(box, opts) {
     const xTxt = o.xFmt ? o.xFmt(best.x) : String(best.x);
     const unit = o.unit || "";
     if (best.kind === "fc") {
-      tip.textContent = `${xTxt} · prév. ${Math.round(best.y)}${unit} (${Math.round(best.q10)}–${Math.round(best.q90)})`;
+      tip.textContent = `${xTxt} · fcst ${Math.round(best.y)}${unit} (${Math.round(best.q10)}–${Math.round(best.q90)})`;
     } else {
       tip.textContent = `${xTxt} · ${Math.round(best.y)}${unit}`;
     }
@@ -146,7 +146,7 @@ export function bindChartHover(box, opts) {
   box.addEventListener("pointerleave", hide);
 }
 
-/** Petite courbe pour les tableaux : historique + cône. */
+/** Small curve for tables: history + cone. */
 export function sparkline({ history, forecast, yMin = 0, yMax = 100, threshold, label }) {
   const W = 96, H = 26, P = 2;
   const xs = [...history.map((p) => p.x), ...forecast.map((p) => p.x)];

@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Footstral is a hackathon project (Mistral × ClickHouse, "Ahead of Time", Paris, 2026-12-05): a coach dashboard that forecasts each player's fatigue during a match (Timestral, quantiles q10/q50/q90), has a Mistral Large agent recommend substitutions, stores data in ClickHouse Cloud, and traces every agent run in Langfuse.
 
-The codebase is in French: comments, docstrings, UI text, error messages, README and commit messages. Keep new code and docs in French to match.
+The front end (`frontend/`) is in English: UI text, comments, `API.md`. The backend, README and commit messages are in French. Match the language of the area you are editing. Position codes (`GB`, `DC`, `MDC`…) stay French because they are data keys shared with `data/match.json`, `build_match.py` and `bench/`; the UI shows `POS_SHORT` (GK, CB, DM…) from `mock.js`.
 
 ## Commands
 
@@ -53,7 +53,7 @@ nginx proxies `/api` on the same origin, so there is no CORS. `proxy_read_timeou
 
 ### Frontend (`frontend/html/`)
 
-- `js/app.js` (entry point, about 650 lines) renders everything: score banner, substitution cards, pitch, event timeline and the "Pourquoi ?" trace modal.
+- `js/app.js` (entry point, about 650 lines) renders everything: score banner, substitution cards, pitch, event timeline and the "Details" trace modal. Hash routes: `#/match`, `#/prematch`, `#/squad`, `#/player/{n}` (the old French routes are still accepted as aliases).
 - **All match and player data currently comes from `js/mock.js`** (simulated reserve, heart rate, forecasts, recommendations, traces). `frontend/API.md` is the agreed front ↔ back contract: the backend must expose the routes listed there with **the same object shapes**, and `app.js` then swaps `mock.js` calls for `fetch`. Read API.md before adding backend routes or changing mock data shapes.
 - `js/api.js`: real backend calls. Adding `?api` to the URL sets `LIVE_API`, which turns on `POST /api/recommendations/{id}/feedback`. That feedback should become a Langfuse score (`coach_agreement`) plus a ClickHouse row.
 - `js/match.js` replays a real tracked match: it loads `data/match.bin` (Int16 LE, 5 frames/s, decimetres on a 105 × 68 pitch, `-32768` = absent) and `data/match.json` (metadata). It interpolates positions per second and falls back to simulated positions when the files fail to load. `mock.js` (`homePosition`, `awayPositions`, `ballAt`) wraps it, and `pitch.js` consumes those.
